@@ -216,8 +216,11 @@ test('Team product navigation, repair, transaction history and period cash flow'
   await capture(page, info, 'team-finance');
   await checkAnalytics(page, info, 'team');
   await nav.getByRole('button', { name: 'Финансы', exact: true }).click();
+  const chart = page.getByRole('img', { name: 'Выручка и Чистая прибыль за выбранный период' });
+  await expect(chart).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Касса и счета' })).toBeVisible();
+  await expect(chart).toBeVisible();
   await page.getByRole('button', { name: 'Рабочие пространства', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Приглашения сотрудников' })).toBeVisible();
   await capture(page, info, 'team-management');

@@ -23,10 +23,20 @@ const callbackView = callbackUrl.searchParams.get('view');
 const callbackToken = ['confirm', 'reset'].includes(callbackView) ? callbackUrl.hash.slice(1) : '';
 if (callbackView) history.replaceState(null, '', location.pathname);
 
+const workspaceReads = new Set(['cloud/feed', 'team/stats', 'team/stats-series', 'team/analytics']);
+let readLifetime = new AbortController();
+window.addEventListener('pagehide', () => readLifetime.abort());
+window.addEventListener('pageshow', () => {
+  if (readLifetime.signal.aborted) readLifetime = new AbortController();
+});
+
 async function api(path, body) {
-  const response = await fetch('/api/' + path, body === undefined ? { cache: 'no-store' } : {
+  const settings = body === undefined ? { cache: 'no-store' } : {
     method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  }).catch(() => { throw new Error('Нет соединения с PhoneBooks Team. Попробуйте ещё раз.'); });
+  };
+  if (workspaceReads.has(path)) settings.signal = readLifetime.signal;
+  const response = await fetch('/api/' + path, settings)
+    .catch(() => { throw new Error('Нет соединения с PhoneBooks Team. Попробуйте ещё раз.'); });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) {
     const message = response.status < 500 && data?.error ? data.error
