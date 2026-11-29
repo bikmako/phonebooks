@@ -34,8 +34,11 @@ test('preview stays in viewport, body is locked, content scrolls and cancellatio
   // Force wrapping as well as vertical overflow, using a valid imported field.
   file.snapshot.indexedDB.state[0].value.settings.businessName = 'ОченьДлинноеНазвание'.repeat(40);
   const originalSize = page.viewportSize();
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  const scrollBefore = await page.evaluate(() => scrollY);
+  const scrollBefore = await page.evaluate(async () => {
+    await document.fonts.ready;
+    window.scrollTo(0, document.scrollingElement.scrollHeight);
+    return scrollY;
+  });
   await upload(page, file);
   const dialog = page.getByRole('dialog'), content = dialog.locator('.modal-content');
   for (const size of [{ width: 320, height: 568 }, { width: 390, height: 664 }, { width: 390, height: 844 }, { width: 844, height: 390 }, { width: 1280, height: 900 }]) {
@@ -56,9 +59,13 @@ test('preview stays in viewport, body is locked, content scrolls and cancellatio
   await page.getByRole('button', { name: 'Отмена без записи' }).click();
   await expect(dialog).toHaveCount(0);
   expect(await snapshot(page)).toEqual(before);
-  // WebKit rounds the document scroll limit by a CSS pixel after resize.
-  expect(Math.abs(await page.evaluate(() => scrollY) - scrollBefore)).toBeLessThanOrEqual(1);
   expect(await page.evaluate(() => document.body.style.position)).toBe('');
+  // A resize can change the lower scroll bound even after the viewport is restored.
+  await expect.poll(() => page.evaluate(previous => {
+    const root = document.scrollingElement;
+    const expected = Math.min(previous, Math.max(0, root.scrollHeight - root.clientHeight));
+    return Math.abs(scrollY - expected);
+  }, scrollBefore)).toBeLessThanOrEqual(1);
 });
 
 test('download and both explicit confirmations are required; reopening resets consent', async ({ page }) => {
