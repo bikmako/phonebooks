@@ -14,6 +14,7 @@ const packages = {
   Team: { 'dist-team': 'dist-team', 'src': 'src', 'supabase': 'supabase', 'server/node-http.js': 'server/node-http.js',
     'server/team-worker.js': 'server/team-worker.js', 'server/render-team-staging.js': 'server/render-team-staging.js',
     'docs/PHONEBOOKS_TEAM_STAGING_WORK.md': 'docs/PHONEBOOKS_TEAM_STAGING_WORK.md',
+    'docs/PHONEBOOKS_TEAM_PERFORMANCE.md': 'docs/PHONEBOOKS_TEAM_PERFORMANCE.md',
     'README.md': 'docs/PHONEBOOKS_RELEASE_CANDIDATE.md', 'package.json':'package.json', 'package-lock.json':'package-lock.json' },
   Demo: { 'work/demo/solo': 'work/demo/solo', 'work/demo/team': 'work/demo/team', 'src': 'src', 'supabase/migrations':'supabase/migrations',
     'server/node-http.js': 'server/node-http.js', 'server/team-worker.js': 'server/team-worker.js', 'server/demo-server.js': 'server/demo-server.js',
