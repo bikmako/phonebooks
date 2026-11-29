@@ -93,8 +93,11 @@ exception when invalid_text_representation or numeric_value_out_of_range then ra
 end;
 $$;
 
+-- A new batch is invisible to table statistics during the transaction. Prefer set
+-- joins and indexed foreign-key lookups for this bulk RPC.
 create or replace function public.phonebooks_team_sheet_import(p_workspace uuid,p_actor uuid,p_request uuid,p_expected text,p_plan jsonb)
-returns jsonb language plpgsql security definer set search_path='' as $$
+returns jsonb language plpgsql security definer
+set search_path='' set enable_nestloop=off set enable_seqscan=off set jit=off as $$
 declare
   actor uuid:=phonebooks_team_private.session_user();
   revision bigint;
@@ -107,6 +110,8 @@ declare
   failure_row integer;
   row_count integer;
   stock_totals jsonb;
+  product_tracking jsonb;
+  fresh_products jsonb;
 begin
   if actor is distinct from p_actor then raise sqlstate 'PT403' using message='Account changed'; end if;
   perform phonebooks_team_private.lock_team_workspace(p_workspace);
@@ -176,6 +181,9 @@ begin
     where incoming.id is null or referenced.id is null or entries<>1
   ) then raise sqlstate 'PT400' using message='Spreadsheet product reference is missing or duplicated'; end if;
 
+  select coalesce(jsonb_object_agg(product->>'id',product->>'tracking'),'{}') into product_tracking
+  from jsonb_array_elements(p_plan->'products') product;
+
   if exists (
     select from jsonb_array_elements(p_plan->'products') product
     join phonebooks_team_private.inventory_products before on before.workspace_id=p_workspace and before.id=product->>'id'
@@ -203,10 +211,9 @@ begin
   ) totals;
   if exists (
     select from jsonb_to_recordset(stock_totals) as totals(id text,units bigint)
-    join jsonb_array_elements(p_plan->'products') incoming on incoming->>'id'=totals.id
     left join phonebooks_team_private.inventory_products product on product.workspace_id=p_workspace and product.id=totals.id
     where coalesce(product.quantity,0)+totals.units>2147483647 or
-      (incoming->>'tracking'='unit' and (totals.units<>1 or coalesce(product.quantity,0)<>0 or exists (
+      (product_tracking->>totals.id='unit' and (totals.units<>1 or coalesce(product.quantity,0)<>0 or exists (
         select from phonebooks_team_private.inventory_operation_lines line
         where line.workspace_id=p_workspace and line.product_id=totals.id and line.stock_delta<>0
       )))
@@ -237,7 +244,8 @@ begin
     )
     returning id
   )
-  select coalesce(array_agg(id),'{}') into products from inserted;
+  select coalesce(array_agg(id),'{}'),coalesce(jsonb_object_agg(id,true),'{}')
+    into products,fresh_products from inserted;
 
   select min((row->>'sourceRow')::integer) into failure_row from jsonb_array_elements(p_plan->'rows') row
   left join phonebooks_team_private.inventory_products product on product.workspace_id=p_workspace and product.id=row->>'productId'
@@ -282,11 +290,11 @@ begin
   from phonebooks_team_private.sheet_entries where workspace_id=p_workspace and batch_id=p_request;
 
   insert into phonebooks_team_private.inventory_operation_lines(workspace_id,operation_id,position,product_id,tracking,quantity,stock_delta)
-    select p_workspace,entry.operation_id,1,product.id,product.tracking,(entry.document->>'quantity')::integer,
+    select p_workspace,entry.operation_id,1,entry.document->>'productId',
+      product_tracking->>(entry.document->>'productId'),(entry.document->>'quantity')::integer,
       case when entry.document->>'type' in ('opening','purchase') then (entry.document->>'quantity')::integer else 0 end
-    from phonebooks_team_private.sheet_entries entry join phonebooks_team_private.inventory_products product
-      on product.workspace_id=p_workspace and product.id=entry.document->>'productId'
-    where entry.workspace_id=p_workspace and entry.batch_id=p_request;
+    from phonebooks_team_private.sheet_entries entry
+    where entry.workspace_id=p_workspace and entry.batch_id=p_request and entry.document->>'productId' is not null;
   insert into phonebooks_team_private.stock_lots(workspace_id,product_id,id,acquired_revision,quantity,cost_minor,origin_purchase)
     select p_workspace,document->>'productId',operation_id,revision,(document->>'quantity')::integer,(document->>'amountMinor')::bigint,
       case when document->>'type'='purchase' then operation_id end
@@ -296,7 +304,7 @@ begin
     set quantity=(product.quantity+totals.units)::integer,version=version+1,cloud_revision=revision
     from jsonb_to_recordset(stock_totals) as totals(id text,units bigint)
     where product.workspace_id=p_workspace and product.id=totals.id
-      and not exists (select from unnest(products) fresh(id) where fresh.id=product.id);
+      and not (fresh_products ? totals.id);
   insert into phonebooks_team_private.inventory_postings(workspace_id,operation_id,account_id,amount_minor)
     select p_workspace,operation_id,document->>'accountId',-(document->>'amountMinor')::bigint
     from phonebooks_team_private.sheet_entries where workspace_id=p_workspace and batch_id=p_request
@@ -316,11 +324,12 @@ end;
 $$;
 
 create or replace function public.phonebooks_team_sheet_revert(p_workspace uuid,p_actor uuid,p_request uuid)
-returns jsonb language plpgsql security definer set search_path='' as $$
+returns jsonb language plpgsql security definer set search_path='' set enable_nestloop=off set jit=off as $$
 declare
   actor uuid:=phonebooks_team_private.session_user();
   batch phonebooks_team_private.sheet_batches;
   new_revision bigint;
+  fresh_products jsonb;
 begin
   if actor is distinct from p_actor then raise sqlstate 'PT403' using message='Account changed'; end if;
   perform phonebooks_team_private.lock_team_workspace(p_workspace);
@@ -334,6 +343,7 @@ begin
   select cloud_revision into new_revision from phonebooks_team_private.workspaces where id=p_workspace;
   if new_revision<>batch.revision then raise sqlstate 'PT409' using message='После импорта данные изменились. Автоматическое восстановление остановлено.'; end if;
   new_revision:=new_revision+1;
+  select coalesce(jsonb_object_agg(id,true),'{}') into fresh_products from unnest(batch.new_products) ids(id);
   delete from phonebooks_team_private.inventory_postings posting using phonebooks_team_private.sheet_entries entry
     where entry.workspace_id=p_workspace and entry.batch_id=p_request and posting.workspace_id=p_workspace and posting.operation_id=entry.operation_id;
   delete from phonebooks_team_private.inventory_operation_lines line using phonebooks_team_private.sheet_entries entry
@@ -345,8 +355,8 @@ begin
   update phonebooks_team_private.inventory_products product set quantity=product.quantity-totals.units,version=version+1,cloud_revision=new_revision
     from (select document->>'productId' id,sum((document->>'quantity')::integer)::integer units
       from phonebooks_team_private.sheet_entries where workspace_id=p_workspace and batch_id=p_request
-        and document->>'type' in ('opening','purchase') group by 1) totals
-    where product.workspace_id=p_workspace and product.id=totals.id and not exists (select from unnest(batch.new_products) fresh(id) where fresh.id=product.id);
+        and document->>'type' in ('opening','purchase') and not (fresh_products ? (document->>'productId')) group by 1) totals
+    where product.workspace_id=p_workspace and product.id=totals.id;
   update phonebooks_team_private.inventory_accounts account set cloud_revision=new_revision,version=version+1
     where account.workspace_id=p_workspace and exists (
       select from phonebooks_team_private.sheet_entries entry where entry.workspace_id=p_workspace and entry.batch_id=p_request
@@ -368,31 +378,37 @@ $$;
 -- precedence for exact, legacy accessory and derived-lot IDs as analytics_lot_date.
 create function phonebooks_team_private.analytics_stock_lots(space uuid,for_aging boolean)
 returns table(product_id text,lot_id text,quantity integer,cost_minor bigint,received date)
-language sql stable set search_path='' as $$
+language sql stable set search_path='' set enable_nestloop=off set jit=off as $$
   with standing as materialized (
     select lot.product_id,lot.id,lot.quantity,lot.cost_minor
     from phonebooks_team_private.stock_lots lot where lot.workspace_id=space and lot.quantity>0
-  ), lot_dates as (
-    select distinct on (lot.product_id,lot.id) lot.product_id,lot.id,
+  ), candidate_ids as materialized (
+    select product_id,id,id operation_id,1 priority from standing
+    union all select product_id,id,'acc_batch:'||id,2 from standing
+    union all select product_id,id,regexp_replace(id,':[0-9]+$',''),3 from standing
+  ), origins as materialized (
+    select op.id,op.type,op.historical,op.related_id,op.occurred_on,
       case when op.request_payload->>'sheetType'='opening' or
         (op.historical and op.type='stock_adjustment' and op.id like 'warehouse:%') then null else op.occurred_on end received
-    from standing lot
-    cross join lateral (values (lot.id,1),('acc_batch:'||lot.id,2),(regexp_replace(lot.id,':[0-9]+$',''),3)) candidate(id,priority)
-    join phonebooks_team_private.inventory_operations op on op.workspace_id=space and op.id=candidate.id
-    where op.type in ('purchase','stock_adjustment','customer_return') and op.status='posted' and exists (
-      select from phonebooks_team_private.inventory_operation_lines line
-      where line.workspace_id=space and line.product_id=lot.product_id and line.operation_id=op.id
-    )
-    order by lot.product_id,lot.id,candidate.priority
+    from phonebooks_team_private.inventory_operations op
+    where op.workspace_id=space and op.type in ('purchase','stock_adjustment','customer_return') and op.status='posted'
+  ), line_refs as materialized (
+    select line.operation_id,line.product_id,bool_or(line.stock_delta>0) stocked
+    from phonebooks_team_private.inventory_operation_lines line
+    where line.workspace_id=space group by line.operation_id,line.product_id
+  ), lot_dates as (
+    select distinct on (candidate.product_id,candidate.id) candidate.product_id,candidate.id,op.received
+    from candidate_ids candidate
+    join origins op on op.id=candidate.operation_id
+    join line_refs line on line.operation_id=op.id and line.product_id=candidate.product_id
+    order by candidate.product_id,candidate.id,candidate.priority
   ), phone_returns as (
     select line.product_id,max(op.occurred_on) received
     from standing phone
-    join phonebooks_team_private.inventory_operation_lines line
-      on line.workspace_id=space and line.product_id=phone.product_id and line.stock_delta>0
-    join phonebooks_team_private.inventory_operations op
-      on op.workspace_id=space and op.id=line.operation_id and op.related_id is not null
+    join line_refs line on line.product_id=phone.product_id and line.stocked
+    join origins op on op.id=line.operation_id and op.related_id is not null
     where for_aging and phone.id=phone.product_id and phone.product_id like 'phone:%'
-      and op.historical and op.type='customer_return' and op.status='posted'
+      and op.historical and op.type='customer_return'
     group by line.product_id
   )
   select lot.product_id,lot.id,lot.quantity,lot.cost_minor,coalesce(phone_returns.received,lot_dates.received)
@@ -401,6 +417,34 @@ language sql stable set search_path='' as $$
   left join phone_returns on phone_returns.product_id=lot.product_id and lot.id=lot.product_id;
 $$;
 revoke all on function phonebooks_team_private.analytics_stock_lots(uuid,boolean) from public,anon,authenticated;
+
+-- A newly imported revision can have thousands of rows before table statistics
+-- reflect it. Avoid a nested scan of the product-history index by operation ID.
+create function phonebooks_team_private.analytics_category_movements(space uuid,first_day date)
+returns table(id text,type text,occurred_on date,recorded_at timestamptz,group_id text,historical boolean,
+  request_payload jsonb,revenue_minor bigint,cost_minor bigint,product_id text,"position" int,quantity int,
+  stock_delta int,allocations jsonb,category_id text,name text)
+language sql stable set search_path='' set enable_nestloop=off set jit=off as $$
+  select op.id,op.type,op.occurred_on,op.recorded_at,op.group_id,op.historical,op.request_payload,op.revenue_minor,op.cost_minor,
+    line.product_id,line.position,line.quantity,line.stock_delta,line.allocations,product.category_id,product.name
+  from phonebooks_team_private.inventory_operations op
+  join phonebooks_team_private.inventory_operation_lines line on line.workspace_id=op.workspace_id and line.operation_id=op.id
+  join phonebooks_team_private.inventory_products product on product.workspace_id=line.workspace_id and product.id=line.product_id
+  where op.workspace_id=space and op.status='posted' and op.occurred_on>=first_day;
+$$;
+revoke all on function phonebooks_team_private.analytics_category_movements(uuid,date) from public,anon,authenticated;
+
+create function phonebooks_team_private.analytics_finance_lines(space uuid,operation_ids text[])
+returns table(operation_id text,units bigint,returned bigint,stock_out boolean)
+language sql stable set search_path='' set enable_nestloop=off set jit=off as $$
+  select line.operation_id,sum(line.quantity),-sum(line.stock_delta),bool_or(line.stock_delta<0)
+  from unnest(operation_ids) included(id)
+  join phonebooks_team_private.inventory_operation_lines line
+    on line.workspace_id=space and line.operation_id=included.id
+  where cardinality(operation_ids)>0
+  group by line.operation_id;
+$$;
+revoke all on function phonebooks_team_private.analytics_finance_lines(uuid,text[]) from public,anon,authenticated;
 
 create or replace function public.phonebooks_team_analytics(p_workspace uuid,p_actor uuid,p_kind text,p_from date,p_to date)
 returns jsonb language plpgsql stable security definer set search_path='' as $$
@@ -428,22 +472,24 @@ begin
   show_profit := stock_cost and show_revenue and 'finance.profit.read'=any(permissions);
   if p_kind='finance' then
     perform phonebooks_team_private.require_permissions(p_workspace,actor,array['analytics.company']);
-    with facts as (
+    with included as materialized (
+      select op.occurred_on,op.type,op.id,op.group_id,op.revenue_minor,op.expense_minor,op.historical,
+        op.cost_minor,op.request_payload->>'sheetType' sheet_type
+      from phonebooks_team_private.inventory_operations op
+      where op.workspace_id=p_workspace and op.status='posted' and op.occurred_on between p_from-span and p_to
+        and (op.type in ('purchase','sale','customer_return') or op.revenue_minor<>0 or op.cost_minor<>0 or op.expense_minor<>0)
+    ), line_totals as materialized (
+      select * from phonebooks_team_private.analytics_finance_lines(p_workspace,array(
+        select id from included where type in ('purchase','sale','customer_return')
+      ))
+    ), facts as (
       select (op.occurred_on-p_from)/stride bucket,op.occurred_on>=p_from current_period,
         op.type,op.id,op.group_id,op.revenue_minor,op.expense_minor,
         case when op.type='sale' and op.historical and op.cost_minor=0 and
-          op.request_payload->>'sheetType' is distinct from 'historical_sale' and not coalesce(lines.stock_out,false)
+          op.sheet_type is distinct from 'historical_sale' and not coalesce(lines.stock_out,false)
           then null else op.cost_minor end known_cost,
-        coalesce(lines.units,0) units
-      from phonebooks_team_private.inventory_operations op
-      left join lateral (
-        select sum(case when op.type='customer_return' then -line.stock_delta else line.quantity end) units,
-          bool_or(line.stock_delta<0) stock_out
-        from phonebooks_team_private.inventory_operation_lines line
-        where op.type in ('purchase','sale','customer_return') and line.workspace_id=p_workspace and line.operation_id=op.id
-      ) lines on true
-      where op.workspace_id=p_workspace and op.status='posted' and op.occurred_on between p_from-span and p_to
-        and (op.type in ('purchase','sale','customer_return') or op.revenue_minor<>0 or op.cost_minor<>0 or op.expense_minor<>0)
+        coalesce(case when op.type='customer_return' then lines.returned else lines.units end,0) units
+      from included op left join line_totals lines on lines.operation_id=op.id
     ), by_bucket as (
       select case when not current_period then -2 when grouping(bucket)=1 then -1 else bucket end bucket,
         sum(revenue_minor) rev,
@@ -488,12 +534,7 @@ begin
   else
     perform phonebooks_team_private.require_permissions(p_workspace,actor,array['analytics.categories','stock.read']);
     with movements as materialized (
-      select op.id,op.type,op.occurred_on,op.recorded_at,op.group_id,op.historical,op.request_payload,op.revenue_minor,op.cost_minor,
-        line.product_id,line.position,line.quantity,line.stock_delta,line.allocations,product.category_id,product.name
-      from phonebooks_team_private.inventory_operations op
-      join phonebooks_team_private.inventory_operation_lines line on line.workspace_id=op.workspace_id and line.operation_id=op.id
-      join phonebooks_team_private.inventory_products product on product.workspace_id=line.workspace_id and product.id=line.product_id
-      where op.workspace_id=p_workspace and op.status='posted' and op.occurred_on>=p_from
+      select * from phonebooks_team_private.analytics_category_movements(p_workspace,p_from)
     ), operation_lines as materialized (
       select *,count(*) over(receipt) line_count,
         min(category_id) over(receipt)=max(category_id) over(receipt) single_category
@@ -597,6 +638,42 @@ begin
 end;
 $$;
 
+-- Resolve purchase price, stock cost and previous stock-in for one page of product IDs.
+create function phonebooks_team_private.cloud_product_costs(space uuid,skus text[],show_prices boolean,show_costs boolean)
+returns table(product_id text,purchased boolean,last_purchase_price text,stock_cost text)
+language sql stable set search_path='' set enable_nestloop=off set jit=off as $$
+  with lines as materialized (
+    select line.product_id,line.operation_id,line.quantity,line.stock_delta
+    from phonebooks_team_private.inventory_operation_lines line
+    where line.workspace_id=space and line.product_id=any(skus) and (show_prices or line.stock_delta>0)
+  ), latest_purchase as (
+    select distinct on (line.product_id) line.product_id,line.quantity,operation.id
+    from lines line join phonebooks_team_private.inventory_operations operation
+      on operation.workspace_id=space and operation.id=line.operation_id
+    where show_prices and operation.type='purchase' and operation.status='posted'
+    order by line.product_id,operation.occurred_on desc,operation.cloud_revision desc,operation.recorded_at desc,operation.id desc
+  ), prior_stock as (
+    select line.product_id,bool_or(line.stock_delta>0) purchased from lines line group by line.product_id
+  ), lot_costs as (
+    select lot.product_id,sum(lot.cost_minor) cost
+    from phonebooks_team_private.stock_lots lot
+    where show_costs and lot.workspace_id=space and lot.product_id=any(skus) group by lot.product_id
+  )
+  select sku.id,coalesce(prior_stock.purchased,false),
+    case when latest_purchase.id is not null then coalesce(round(-payment.amount_minor::numeric/latest_purchase.quantity),0)::text end,
+    coalesce(lot_costs.cost,0)::text
+  from unnest(skus) sku(id)
+  left join prior_stock on prior_stock.product_id=sku.id
+  left join lot_costs on lot_costs.product_id=sku.id
+  left join latest_purchase on latest_purchase.product_id=sku.id
+  left join lateral (
+    select posting.amount_minor from phonebooks_team_private.inventory_postings posting
+    where posting.workspace_id=space and posting.operation_id=latest_purchase.id and posting.amount_minor<0
+    order by posting.account_id limit 1
+  ) payment on latest_purchase.id is not null;
+$$;
+revoke all on function phonebooks_team_private.cloud_product_costs(uuid,text[],boolean,boolean) from public,anon,authenticated;
+
 create or replace function phonebooks_team_private.cloud_page_before_sheet_revert(p_workspace uuid,p_actor uuid,p_position jsonb)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -682,6 +759,10 @@ begin
     select * from candidates order by rev,kind,id limit (page_size+1)
   ), page as materialized (
     select * from first_keys order by rev,kind,id limit page_size
+  ), product_details as materialized (
+    select detail.product_id,detail.purchased,detail.last_purchase_price,detail.stock_cost stock_value
+    from phonebooks_team_private.cloud_product_costs(p_workspace,array(select id from page where kind=1),
+      'stock.purchase_price.read'=any(permissions),stock_cost) detail
   )
   select jsonb_build_object(
     'permissions',permissions,'role',member_role,'cursor',upper_revision::text,
@@ -695,25 +776,12 @@ begin
       select coalesce(jsonb_agg(jsonb_build_object('id',product.id,'name',product.name,'categoryId',category_id,'tracking',tracking,
         'attributes',attributes,'quantity',product.quantity,'reserved',reserved_quantity,'version',product.version,
         'inRepair',in_repair,'archived',archived_at is not null,'plannedPriceMinor',product.planned_price_minor::text,
-        'purchased',product.tracking='unit' and exists(
-          select from phonebooks_team_private.inventory_operation_lines line
-          where line.workspace_id=p_workspace and line.product_id=product.id and line.stock_delta>0)) ||
-        case when stock_cost then jsonb_build_object('stockCostMinor',(
-          select coalesce(sum(lot.cost_minor),0)::text from phonebooks_team_private.stock_lots lot
-          where lot.workspace_id=p_workspace and lot.product_id=product.id
-        )) else '{}' end ||
-        case when 'stock.purchase_price.read'=any(permissions) then jsonb_build_object('lastPurchasePriceMinor',(
-          select coalesce(round(-posting.amount_minor::numeric / line.quantity),0)::text
-          from phonebooks_team_private.inventory_operation_lines line
-          join phonebooks_team_private.inventory_operations operation
-            on operation.workspace_id=line.workspace_id and operation.id=line.operation_id
-          left join phonebooks_team_private.inventory_postings posting
-            on posting.workspace_id=operation.workspace_id and posting.operation_id=operation.id and posting.amount_minor<0
-          where line.workspace_id=p_workspace and line.product_id=product.id and operation.type='purchase' and operation.status='posted'
-          order by operation.occurred_on desc,operation.cloud_revision desc,operation.recorded_at desc,operation.id desc limit 1
-        )) else '{}' end order by product.name,product.id),'[]')
-      from page join phonebooks_team_private.inventory_products product on product.workspace_id=p_workspace and product.id=page.id
-      where page.kind=1
+        'purchased',product.tracking='unit' and detail.purchased) ||
+        case when stock_cost then jsonb_build_object('stockCostMinor',detail.stock_value) else '{}' end ||
+        case when 'stock.purchase_price.read'=any(permissions) then jsonb_build_object('lastPurchasePriceMinor',detail.last_purchase_price)
+          else '{}' end order by product.name,product.id),'[]')
+      from product_details detail
+      join phonebooks_team_private.inventory_products product on product.workspace_id=p_workspace and product.id=detail.product_id
     ),
     'accounts',(
       select coalesce(jsonb_agg(jsonb_build_object('id',account.id,'name',account.name,'archived',account.archived_at is not null)
