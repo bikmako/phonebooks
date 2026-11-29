@@ -178,6 +178,18 @@ test('Team splits employee attribution and guards every detailed report field on
   assert.equal(company.operations, ownerStats.operations + sellerStats.operations);
   assert.deepEqual([company.purchases,(await rpc(owner,'stats',owner.sub,null,null)).purchases],[0,1]);
 
+  const ranges = [{from, to}, {from:'2026-11-19', to:'2026-11-19'}, {from:'2026-12-01', to:'2026-12-03'}];
+  for (const member of [null, owner.sub, staff.sub]) {
+    const series = await rpc(owner,'stats_series',member,ranges);
+    for (const [index, period] of ranges.entries()) {
+      const stats = await rpc(owner,'stats',member,period.from,period.to);
+      const fields = ['revenueMinor','grossMinor','netMinor'].filter(key => Object.hasOwn(stats,key));
+      assert.deepEqual(series[index], Object.fromEntries(fields.map(key => [key,stats[key]])));
+    }
+  }
+  await assert.rejects(rpc(staff,'stats_series',null,ranges), { code:'PT403' });
+  await assert.rejects(rpc(owner,'stats_series',null,[{from:'2026-02-30',to}]), { code:'PT400' });
+
   const finance = await report(owner,'finance');
   assert.deepEqual([finance.current.revenueMinor,finance.current.costMinor,finance.current.netMinor,
     finance.current.stockMinor,finance.previous.purchasedUnits,finance.current.soldUnits], ['400','0','300','1200',1,0]);
@@ -193,6 +205,7 @@ test('Team splits employee attribution and guards every detailed report field on
       ($1,$2,'finance.revenue.read',true),($1,$2,'finance.profit.read',true)`, [space, staff.sub]);
   const maskedFinance = await report(staff,'finance');
   assert.equal(maskedFinance.current.revenueMinor, '400');
+  assert.deepEqual(await rpc(staff,'stats_series',null,[ranges[0]]), [{revenueMinor:'400'}]);
   for (const row of [maskedFinance.current,maskedFinance.previous,...maskedFinance.series]) {
     for (const key of ['costMinor','expensesMinor','grossMinor','netMinor','stockMinor','margin']) assert.ok(!Object.hasOwn(row,key));
   }

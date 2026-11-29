@@ -54,7 +54,7 @@ function clearSession(cookies) {
   setCookie(cookies, "recovery", "", 0);
 }
 
-async function provider(env, path, { method = "POST", body, token, timeout = 7000 } = {}) {
+async function provider(env, path, { method = "POST", body, token, timeout = 7000, stream = false } = {}) {
   if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) {
     throw new HttpError(503, "Сервис аккаунтов пока не настроен.");
   }
@@ -67,13 +67,16 @@ async function provider(env, path, { method = "POST", body, token, timeout = 700
       method, headers, body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeout), redirect: "manual",
     });
-  } catch {
+  } catch (error) {
+    if (path.startsWith("/rest/v1/rpc/")) {
+      console.warn("Team RPC transport failure", { rpc: url.pathname.split("/").at(-1), timeout: error.name === "TimeoutError" });
+    }
     throw new HttpError(503, "Сервис аккаунтов временно недоступен.");
   }
   if (response.status >= 300 && response.status < 400) {
     throw new HttpError(503, "Сервис аккаунтов временно недоступен.");
   }
-  const data = await response.json().catch(() => ({}));
+  const data = stream && response.ok ? null : await response.json().catch(() => ({}));
   return { response, data };
 }
 
@@ -97,13 +100,16 @@ function authError(result, fallback) {
 async function rpc(env, token, name, body = {}, options = {}) {
   if (!token) throw new HttpError(401, "Войдите в аккаунт.");
   const { response, data } = await provider(env, "/rest/v1/rpc/phonebooks_team_" + name, { body, token, ...options });
-  if (response.ok) return data;
+  if (response.ok) return options.stream
+    ? new Response(response.body, { headers: { "Content-Type": "application/json; charset=utf-8" } })
+    : data;
   const status = response.status;
   if (status === 401) throw new HttpError(401, "Сессия завершена. Войдите снова.");
   if (status === 403) throw new HttpError(403, "Доступ запрещён.");
   if (status === 404 && data.code === "PT404") throw new HttpError(404, "Запись не найдена.");
   if (status === 409) throw new HttpError(409, "Действие недоступно в текущем состоянии аккаунта.");
   if (status === 400) throw new HttpError(400, "Проверьте параметры запроса.");
+  console.warn("Team RPC upstream failure", { rpc: name, status, code: /^[A-Z0-9]{5}$/.test(data?.code) ? data.code : undefined });
   throw new HttpError(503, "Не удалось проверить доступ.");
 }
 
@@ -313,11 +319,14 @@ export function cloudRoute(path, body) {
 }
 
 export function teamRoute(path, body) {
-  const { p_workspace, p_actor, p_action, p_input, p_member, p_kind, p_from, p_to, p_offset, p_product, p_query } = body;
+  const { p_workspace, p_actor, p_action, p_input, p_member, p_kind, p_from, p_to, p_offset, p_product, p_query, p_ranges } = body;
   if (typeof p_workspace !== "string" || typeof p_actor !== "string") throw new HttpError(400, "Проверьте параметры пространства.");
   const scope = { p_workspace, p_actor };
   if (path === "/api/team/analytics" && [p_kind, p_from, p_to].every(value => typeof value === "string")) {
     return ["analytics", { ...scope, p_kind, p_from, p_to }];
+  }
+  if (path === "/api/team/stats-series" && Array.isArray(p_ranges) && (p_member === null || typeof p_member === "string")) {
+    return ["stats_series", { ...scope, p_member, p_ranges }];
   }
   if (path === "/api/team/trade" && (p_product === null || typeof p_product === "string")) return ["trade_context", { ...scope, p_product }];
   if (path === "/api/team/members") return ["members", scope];
@@ -413,6 +422,9 @@ async function api(path, request, env, cookies, origin) {
   if (path.startsWith("/api/auth/")) return authRoute(path.slice(10), body, env, request, cookies);
   if (path.startsWith("/api/team/")) {
     const [operation, parameters] = teamRoute(path, body);
+    if (operation === "analytics" && parameters.p_kind === "aging") {
+      return withSession(env, request, cookies, token => rpc(env, token, operation, parameters, { stream: true }));
+    }
     return respond(await withSession(env, request, cookies, token => rpc(env, token, operation, parameters)));
   }
   if (path === "/api/cloud/import-solo") {
@@ -435,6 +447,9 @@ async function api(path, request, env, cookies, origin) {
   }
   if (path === "/api/cloud/feed" || path === "/api/cloud/command") {
     const [operation, parameters] = cloudRoute(path, body);
+    if (operation === "cloud_page") {
+      return withSession(env, request, cookies, token => rpc(env, token, operation, parameters, { stream: true }));
+    }
     return respond(await withSession(env, request, cookies, token => rpc(env, token, operation, parameters)));
   }
   if (Object.hasOwn(workspaceRoutes, path)) {

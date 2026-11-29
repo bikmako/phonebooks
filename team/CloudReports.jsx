@@ -62,16 +62,21 @@ export function CloudReports({ data, workspaceId, actor, api, route, online, nav
         setLoaded({ key: reportKey, metrics });
         if (!chart || !Object.hasOwn(metrics, 'revenueMinor')) return;
         const ranges = reportRanges(period);
-        const rows = await Promise.all(ranges.map(async range => {
-          const values = await query(range);
+        const series = await api('team/stats-series', {
+          p_workspace: workspaceId, p_actor: actor, p_member: mine ? actor : null, p_ranges: ranges,
+        });
+        if (obsolete) return;
+        if (series.length !== ranges.length) throw new Error('Не удалось загрузить график.');
+        const rows = ranges.map((range, index) => {
+          const values = series[index];
           return {
             key: range.from, label: formatShortDate(range.from),
             fullLabel: range.from === range.to ? range.from : range.from + ' — ' + range.to,
             income: Number(values.revenueMinor) / 100,
             profit: Number(values.netMinor ?? values.grossMinor ?? 0) / 100,
           };
-        }));
-        if (!obsolete) setLoaded({ key: reportKey, metrics, rows });
+        });
+        setLoaded({ key: reportKey, metrics, rows });
       } catch (error) {
         if (!obsolete) setLoaded(current => current?.key === reportKey
           ? { ...current, chartError: true }

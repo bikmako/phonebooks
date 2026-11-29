@@ -19,6 +19,7 @@ const routes = new Map([
   ['members', scope],
   ['trade_context', [...scope, 'p_product']],
   ['stats', [...scope, 'p_member', 'p_from', 'p_to']],
+  ['stats_series', [...scope, 'p_member', 'p_ranges']],
   ['analytics', [...scope, 'p_kind', 'p_from', 'p_to']],
   ['audit', [...scope, 'p_member', 'p_kind', 'p_from', 'p_to', 'p_offset']],
   ['operation_history', [...scope, 'p_product', 'p_kind', 'p_from', 'p_to', 'p_offset']],

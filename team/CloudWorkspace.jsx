@@ -178,6 +178,10 @@ export function CloudWorkspace({ workspace, actor, api, onAccessChanged, route, 
     }
     window.addEventListener('online', handleNetwork);
     window.addEventListener('offline', handleNetwork);
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    document.addEventListener('visibilitychange', refreshVisible);
     const interval = window.setInterval(() => {
       if (cached.current && Date.now() - lastResponse.current > CACHE_LIFETIME) {
         cached.current = null;
@@ -186,14 +190,15 @@ export function CloudWorkspace({ workspace, actor, api, onAccessChanged, route, 
         setTradeData(null);
         setHoldsData(null);
       }
-      if (document.visibilityState === 'visible') void refresh();
-    }, 4000);
+      refreshVisible();
+    }, 3500 + Math.random() * 1000);
     void refresh();
     return () => {
       mounted.current = false;
       window.clearInterval(interval);
       window.removeEventListener('online', handleNetwork);
       window.removeEventListener('offline', handleNetwork);
+      document.removeEventListener('visibilitychange', refreshVisible);
     };
   }, []);
 

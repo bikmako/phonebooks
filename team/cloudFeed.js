@@ -3,26 +3,32 @@ const sameAccess = (a, b) => a.role === b.role && String(a.permissions) === Stri
 
 export async function readCloudFeed(api, scope, current, onAccessChanged) {
   async function scan(previous) {
-    let position = { since: previous?.cursor ?? null };
+    let position = { since: previous?.cursor ?? null, pageSize: 500, recentOnly: true };
     let access = previous;
-    let contents;
+    const contents = {};
     let totals = previous?.totals ?? null;
     do {
       const page = await api('cloud/feed', { ...scope, p_position: position });
       if (access && !sameAccess(access, page)) return null;
       access = page;
-      if (previous && !page.next && previous.cursor === page.cursor && !contents &&
+      if (previous && !page.next && previous.cursor === page.cursor && Object.keys(contents).length === 0 &&
         sections.every(section => page[section].length === 0) && !Object.hasOwn(page, 'totals')) return previous;
-      contents ??= Object.fromEntries(sections.map(section => [
-        section, new Map((previous?.[section] ?? []).map(row => [row.id, row])),
-      ]));
-      for (const section of sections) for (const row of page[section]) contents[section].set(row.id, row);
+      for (const section of sections) {
+        if (!page[section].length) continue;
+        const rows = contents[section] ??= new Map((previous?.[section] ?? []).map(row => [row.id, row]));
+        for (const row of page[section]) {
+          if (section === 'operations') rows.delete(row.id);
+          rows.set(row.id, row);
+        }
+      }
       if (Object.hasOwn(page, 'totals')) totals = page.totals;
       position = page.next;
     } while (position);
     return {
-      ...Object.fromEntries(sections.map(section => [section, [...contents[section].values()]])),
-      operations: [...contents.operations.values()].slice(-50),
+      ...Object.fromEntries(sections.map(section => [
+        section, contents[section] ? [...contents[section].values()] : previous?.[section] ?? [],
+      ])),
+      operations: contents.operations ? [...contents.operations.values()].slice(-50) : previous?.operations ?? [],
       cursor: access.cursor, role: access.role, permissions: access.permissions, totals,
     };
   }

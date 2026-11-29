@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { before, test } from 'node:test';
 
 const container = process.env.PHONEBOOKS_TEST_POSTGRES_CONTAINER;
+const localBin = process.env.PHONEBOOKS_TEST_POSTGRES_BIN;
+const localPort = process.env.PHONEBOOKS_TEST_POSTGRES_PORT;
+const enabled = Boolean(container || localBin);
 const owner = '00000000-0000-4000-8000-000000000001';
 const employee = '00000000-0000-4000-8000-000000000002';
 const ownerSession = '00000000-0000-4000-9000-000000000001';
@@ -27,8 +32,17 @@ create function auth.uid() returns uuid language sql stable as $$ select (auth.j
 
 function inPostgres(args, sql, onOutput = () => {}) {
   return new Promise((resolve, reject) => {
-    assert.match(container, /^[a-f0-9]{12,64}$/);
-    const child = spawn('docker', ['exec', '-i', container, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const options = { stdio: ['pipe', 'pipe', 'pipe'] };
+    let child;
+    if (container) {
+      assert.match(container, /^[a-f0-9]{12,64}$/);
+      child = spawn('docker', ['exec', '-i', container, ...args], options);
+    } else {
+      assert.match(localPort, /^\d{4,5}$/);
+      const [program, ...parameters] = args;
+      const executable = join(localBin, program + (process.platform === 'win32' ? '.exe' : ''));
+      child = spawn(executable, ['-h', '127.0.0.1', '-p', localPort, ...parameters], options);
+    }
     let stdout = '';
     let stderr = '';
     child.on('error', reject);
@@ -54,7 +68,7 @@ function command(actor, id, fields, workspace = space) {
 }
 
 before(async () => {
-  if (!container) return;
+  if (!enabled) return;
   const root = new URL('../../supabase/migrations/', import.meta.url);
   const migrations = await Promise.all((await readdir(root)).filter(name => name.endsWith('.sql')).sort()
     .map(name => readFile(new URL(name, root), 'utf8')));
@@ -79,7 +93,7 @@ commit;
   assert.equal(setup.code, 0, setup.stderr);
 });
 
-test('native PostgreSQL serializes two independent sessions and replays only the winning sale', { skip: !container, timeout: 30_000 }, async () => {
+test('native PostgreSQL serializes two independent sessions and replays only the winning sale', { skip: !enabled, timeout: 30_000 }, async () => {
   const sale = { type: 'sale', productId: 'product:' + purchaseId, expectedVersion: 2,
     quantity: 1, unitPriceMinor: 300, accountId: 'ac_default_cash' };
   let notify;
@@ -113,7 +127,7 @@ select delta_minor from phonebooks_team_private.inventory_account_movements wher
   assert.deepEqual(replay.stdout.trim().split(/\r?\n/).slice(-3), ['0', '1', '1200']);
 });
 
-test('native PostgreSQL releases a hold by server time before a waiting sale checks availability', { skip: !container, timeout: 30_000 }, async () => {
+test('native PostgreSQL releases a hold by server time before a waiting sale checks availability', { skip: !enabled, timeout: 30_000 }, async () => {
   const purchaseRequest = randomUUID();
   const reserveRequest = randomUUID();
   const saleRequest = randomUUID();
@@ -169,9 +183,18 @@ begin
   return jsonb_build_object('category',input->>'type','ms',extract(epoch from clock_timestamp()-started)*1000);
 end;
 $$;
+create function pilot_fixture.finance_sample(workspace uuid,actor uuid) returns jsonb
+language plpgsql as $$
+declare started timestamptz:=clock_timestamp();
+begin
+  perform public.phonebooks_team_analytics(workspace,actor,'finance',current_date-30,current_date);
+  return jsonb_build_object('category','finance','ms',extract(epoch from clock_timestamp()-started)*1000);
+end;
+$$;
 create function pilot_fixture.full_scan(workspace uuid,actor uuid) returns jsonb
 language plpgsql as $$
-declare started timestamptz:=clock_timestamp(); pointer jsonb:='{"since":null}'; result jsonb; pages int:=0; items int:=0; bytes bigint:=0;
+declare started timestamptz:=clock_timestamp(); pointer jsonb:='{"since":null,"pageSize":500,"recentOnly":true}';
+  result jsonb; pages int:=0; items int:=0; bytes bigint:=0;
 begin
   loop
     result:=public.phonebooks_team_cloud_page(workspace,actor,pointer);
@@ -215,11 +238,11 @@ function samples(result) {
     .map(line => JSON.parse(line.slice(3)));
 }
 
-test('pilot load at 2, 5, 10 and 20 PostgreSQL sessions with bounded sync and mixed commands', { skip: !container, timeout: 120_000 }, async () => {
+test('pilot load at 2, 5, 10 and 20 PostgreSQL sessions with bounded sync and mixed commands', { skip: !enabled, timeout: 120_000 }, async () => {
   const prepared = await psql(sampleSetup);
   assert.equal(prepared.code,0,prepared.stderr);
   for (const count of [2,5,10,20]) {
-    const {workspace,members} = await loadFixture(count,2000);
+    const {workspace,members} = await loadFixture(count,10000);
     const all = await Promise.all(members.map(async identity => {
       const purchase = randomUUID();
       const productId = 'product:'+purchase;
@@ -231,14 +254,15 @@ test('pilot load at 2, 5, 10 and 20 PostgreSQL sessions with bounded sync and mi
       ];
       const sample = (position,category) => timed(identity,`select 'PB '||pilot_fixture.page_sample('${workspace}','${identity.member}',${quoted(JSON.stringify(position))},'${category}')::text;`);
       return samples(await psql(
-        sample({since:'1',upper:'1'},'idle')+sample({since:null},'page')+
+        sample({since:'1',upper:'1'},'idle')+sample({since:null,pageSize:500,recentOnly:true},'page')+
         commands.map(([id,input]) => timed(identity,`select 'PB '||pilot_fixture.command_sample('${workspace}','${identity.member}','${id}',${quoted(JSON.stringify(input))})::text;`)).join('')+
-        sample({since:'1'},'delta')
+        sample({since:'1',pageSize:500,recentOnly:true},'delta')+
+        timed(identity,`select 'PB '||pilot_fixture.finance_sample('${workspace}','${identity.member}')::text;`)
       ));
     }));
     const flat = all.flat();
-    assert.equal(flat.length,count*7);
-    assert.ok(flat.every(row => row.rows===undefined || row.rows<=100));
+    assert.equal(flat.length,count*8);
+    assert.ok(flat.every(row => row.rows===undefined || row.rows<=500));
     const final = await psql(`
 select sales_count||','||revenue_minor||','||cost_minor||','||expense_minor from phonebooks_team_private.inventory_totals('${workspace}');
 select opening_balance_minor+delta_minor from phonebooks_team_private.inventory_accounts account
@@ -257,11 +281,11 @@ select opening_balance_minor+delta_minor from phonebooks_team_private.inventory_
   const {workspace,members:[identity]} = await loadFixture(1,12000);
   const [scan] = samples(await psql(timed(identity,`select 'PB '||pilot_fixture.full_scan('${workspace}','${identity.member}')::text;`)));
   assert.equal(scan.items,12000);
-  assert.equal(scan.pages,121);
+  assert.equal(scan.pages,25);
   console.log('PILOT_BOOTSTRAP '+JSON.stringify(scan));
 });
 
-test('conflicting purchases, repairs and expenses serialize without overdraft', { skip: !container, timeout: 30_000 }, async () => {
+test('conflicting purchases, repairs and expenses serialize without overdraft', { skip: !enabled, timeout: 30_000 }, async () => {
   const {workspace,members} = await loadFixture(2,0,300);
   const [leader] = members;
   const phone = randomUUID();
@@ -287,7 +311,7 @@ select opening_balance_minor+delta_minor from phonebooks_team_private.inventory_
   assert.equal(final.stdout.trim(),'30');
 });
 
-test('a spreadsheet preview cannot overwrite a concurrent warehouse revision and a later import can be reverted', { skip: !container, timeout: 30_000 }, async () => {
+test('a spreadsheet preview cannot overwrite a concurrent warehouse revision and a later import can be reverted', { skip: !enabled, timeout: 30_000 }, async () => {
   const {workspace, members:[leader, manager]} = await loadFixture(2, 0, 5000);
   const request = randomUUID();
   const productId = 'product:sheet_' + 'a'.repeat(64);
@@ -321,12 +345,14 @@ select opening_balance_minor+coalesce(delta_minor,0) from phonebooks_team_privat
  where a.workspace_id='${workspace}';
 select count(*) from phonebooks_team_private.inventory_products where workspace_id='${workspace}';`);
   assert.equal(results.code, 0, results.stderr);
-  assert.equal(results.stdout.trim(), '4900\n0');
+  assert.deepEqual(results.stdout.trim().split(/\r?\n/), ['4900', '0']);
 });
 
-test('native dump and restore preserve business records, roles, grants and workspace totals', { skip: !container, timeout: 60_000 }, async () => {
-  const output = '/tmp/phonebooks-pilot-fixture.dump';
-  const identities = '/tmp/phonebooks-pilot-identities.csv';
+test('native dump and restore preserve business records, roles, grants and workspace totals', { skip: !enabled, timeout: 60_000 }, async t => {
+  const directory = container ? '/tmp' : (await mkdtemp(join(tmpdir(), 'phonebooks-pilot-'))).replaceAll('\\', '/');
+  if (!container) t.after(() => rm(directory, { recursive: true, force: true }));
+  const output = directory + '/phonebooks-pilot-fixture.dump';
+  const identities = directory + '/phonebooks-pilot-identities.csv';
   const dump = await inPostgres(['pg_dump','-Fc','--schema=phonebooks_team_private','--schema=public','-U','phonebooks_ci','-f',output,'phonebooks_ci'],'');
   assert.equal(dump.code,0,dump.stderr);
   const exportUsers = await psql(`\\copy (select id,email,email_confirmed_at from auth.users where id in (select user_id from phonebooks_team_private.memberships)) to '${identities}' with (format csv,header)`);
