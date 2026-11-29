@@ -135,12 +135,86 @@ for (const [mode, format] of [['Solo', 'csv'], ['Team', 'xlsx']]) {
   });
 }
 
-async function invite(page, email) {
+async function invite(page, email, role = 'employee') {
   await page.getByRole('button', { name: 'Рабочие пространства', exact: true }).click();
   await page.getByLabel('Почта сотрудника').fill(email);
+  if (role !== 'employee') await page.getByRole('combobox', { name: 'Роль', exact: true }).selectOption(role);
   await page.getByRole('button', { name: 'Создать приглашение' }).click();
   await expect(page.getByRole('listitem').filter({ hasText: email })).toContainText('Ожидает');
 }
+
+test('financial accounts and a transfer synchronize across employees with separate permissions', async ({ page, browser }) => {
+  const staffEmail = uniqueEmail();
+  const staffContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    await register(page, uniqueEmail());
+    await createWorkspace(page, 'Учебные счета');
+    await invite(page, staffEmail, 'manager');
+    const staff = await staffContext.newPage();
+    await register(staff, staffEmail);
+    await staff.getByRole('button', { name: 'Принять приглашение' }).click();
+    await expect(staff).toHaveURL(/#\/dashboard$/);
+    await go(staff, 'finance');
+    await go(page, 'finance');
+    await page.setViewportSize({ width: 320, height: 664 });
+    const panel = workData(page);
+    const create = panel.getByRole('button', { name: 'Новый счёт' });
+    const transfer = panel.getByRole('button', { name: 'Перевод между счетами' });
+    const balance = (tab, name) => workData(tab).locator('.metric-list > div')
+      .filter({ has: tab.getByText(name, { exact: true }) }).locator('dd');
+    await expect(transfer).toBeDisabled();
+    await create.click();
+    await panel.getByLabel('Название счёта').fill('Банковский счёт');
+    await panel.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await expect(balance(page, 'Банковский счёт')).toHaveText('0 ₽');
+    await expect(balance(staff, 'Банковский счёт')).toHaveText('0 ₽');
+    await expect(workData(staff).getByRole('button', { name: 'Новый счёт' })).toHaveCount(0);
+    await expect(workData(staff).getByRole('button', { name: 'Перевод между счетами' })).toHaveCount(0);
+
+    await panel.getByRole('button', { name: 'Пополнить счёт' }).click();
+    await panel.getByRole('combobox', { name: 'Счёт', exact: true }).selectOption({ label:'Касса' });
+    await panel.getByLabel('Сумма, ₽').fill('100');
+    await panel.getByRole('button', { name: 'Провести операцию' }).click();
+    await expect(balance(page, 'Общий баланс предприятия')).toHaveText('100 ₽');
+    await transfer.click();
+    await panel.getByLabel('Со счёта').selectOption({ label:'Касса' });
+    await panel.getByLabel('На счёт').selectOption({ label:'Банковский счёт' });
+    await panel.getByLabel('Сумма, ₽').fill('40');
+    await panel.getByLabel('Комментарий').fill('Резерв на закупки');
+    await panel.getByRole('button', { name: 'Перевести', exact: true }).click();
+    await expect(balance(staff, 'Банковский счёт')).toHaveText('40 ₽');
+    await expect(balance(staff, 'Касса')).toHaveText('60 ₽');
+    await expect(balance(staff, 'Общий баланс предприятия')).toHaveText('100 ₽');
+    await workData(staff).getByRole('button', { name: 'Переводы', exact: true }).click();
+    await workData(staff).getByRole('button', { name: /Касса → Банковский счёт/ }).click();
+    await expect(workData(staff).getByText('Резерв на закупки', { exact:true })).toBeVisible();
+
+    await panel.getByRole('button', { name: 'Изменить счёт «Банковский счёт»' }).click();
+    await expect(panel.getByRole('button', { name: 'В архив', exact:true })).toBeDisabled();
+    await panel.getByLabel('Название счёта').fill('Расчётный счёт');
+    await panel.getByRole('button', { name: 'Сохранить', exact:true }).click();
+    await expect(balance(page, 'Расчётный счёт')).toHaveText('40 ₽');
+    await transfer.click();
+    await panel.getByLabel('Со счёта').selectOption({ label:'Расчётный счёт' });
+    await panel.getByLabel('На счёт').selectOption({ label:'Касса' });
+    await panel.getByLabel('Сумма, ₽').fill('40');
+    await panel.getByRole('button', { name: 'Перевести', exact:true }).click();
+    await expect(balance(page, 'Расчётный счёт')).toHaveText('0 ₽');
+    await panel.getByRole('button', { name: 'Изменить счёт «Расчётный счёт»' }).click();
+    await panel.getByRole('button', { name: 'В архив', exact:true }).click();
+    await expect(transfer).toBeDisabled();
+    await panel.getByText('Архив счетов', { exact:true }).click();
+    await expect(balance(page, 'Расчётный счёт')).toHaveText('0 ₽');
+    await expect(balance(page, 'Общий баланс предприятия')).toHaveText('100 ₽');
+    for (const colorScheme of ['light','dark']) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    }
+  } finally {
+    await staffContext.close();
+  }
+});
 
 test('registration, email verification, session refresh, other-session revocation and password recovery', async ({ page, browser }) => {
   const address = uniqueEmail();

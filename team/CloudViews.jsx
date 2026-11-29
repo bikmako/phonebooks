@@ -119,7 +119,9 @@ export function TeamOperations({ operations, title, latest, onHistory, memberNam
   const matching = operations;
   const displayed = latest ? matching.slice(0, 5) : matching.filter(item =>
     (!kind || item.type === kind) && (!status || status === item.status) &&
-    [operationNames[item.type] ?? 'Операция', formatDate(item.date), ...((item.products ?? []).map(product => product.name)), memberNames?.get(item.actorId) ?? ''].join(' ').toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru')));
+    [operationNames[item.type] ?? 'Операция', formatDate(item.date), ...((item.products ?? []).map(product => product.name)),
+      ...(item.type === 'transfer' ? (item.postings ?? []).map(posting => posting.account) : []),
+      item.note, memberNames?.get(item.actorId)].join(' ').toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru')));
   const kinds = [...new Set(matching.map(item => item.type))];
 
   return <section aria-label={title}>
@@ -135,23 +137,29 @@ export function TeamOperations({ operations, title, latest, onHistory, memberNam
           <option value={key} key={key}>{operationStatus[key] ?? 'Другой статус'}</option>)}
       </select>
     </div>}
-    {displayed.length ? <ul className="pb-list">{displayed.map(item => <li key={item.id}>
-      <button className="pb-row" type="button" onClick={() => setOpen(open === item.id ? '' : item.id)} aria-expanded={open === item.id}>
-        <span className="pb-row-icon">{item.type.startsWith('repair') ? <Wrench size={18} /> : <ArrowRight size={18} />}</span>
-        <span><strong>{item.products?.length ? item.products.map(product => product.name).join(', ') : operationNames[item.type] ?? 'Операция'}</strong>
-          <small>{item.products?.length ? (operationNames[item.type] ?? 'Операция') + ' · ' : ''}{formatDate(item.date)}</small></span>
-        <span className="pb-row-end">{item.postings?.length === 1 ? <strong>{formatMinor(item.postings[0].amountMinor)}</strong>
-          : <ChevronRight size={16} aria-hidden="true" />}</span>
-      </button>
-      {open === item.id && <div className="pb-operation-detail">
-        <Status tone={item.status === 'posted' ? 'good' : 'neutral'}>{operationStatus[item.status] ?? 'Статус не указан'}</Status>
-        {memberNames?.has(item.actorId) && <small>{memberNames.get(item.actorId)}</small>}
-        {item.products?.map((product, index) => <small key={index}>{product.name} · {product.quantity} шт.</small>)}
-        {item.postings?.map((posting, index) => <small key={index}>
-          {posting.account ? posting.account + ' · ' : ''}{formatMinor(posting.amountMinor)}
-        </small>)}
-        {item.profitMinor != null && <small>Валовая прибыль · {formatMinor(item.profitMinor)}</small>}
-      </div>}
-    </li>)}</ul> : <p className="pb-empty">{matching.length ? 'Операции с такими параметрами не найдены.' : 'Операций пока нет.'}</p>}
+    {displayed.length ? <ul className="pb-list">{displayed.map(item => {
+      const transfer = item.type === 'transfer' && item.postings?.length === 2 ? item.postings : null;
+      return <li key={item.id}>
+        <button className="pb-row" type="button" onClick={() => setOpen(open === item.id ? '' : item.id)} aria-expanded={open === item.id}>
+          <span className="pb-row-icon">{item.type.startsWith('repair') ? <Wrench size={18} /> : <ArrowRight size={18} />}</span>
+          <span><strong>{item.products?.length ? item.products.map(product => product.name).join(', ') : operationNames[item.type] ?? 'Операция'}</strong>
+            <small>{transfer ? transfer.map(posting => posting.account).join(' → ') + ' · '
+              : item.products?.length ? (operationNames[item.type] ?? 'Операция') + ' · ' : ''}{formatDate(item.date)}</small></span>
+          <span className="pb-row-end">{transfer ? <strong>{formatMinor(transfer[1].amountMinor)}</strong>
+            : item.postings?.length === 1 ? <strong>{formatMinor(item.postings[0].amountMinor)}</strong>
+            : <ChevronRight size={16} aria-hidden="true" />}</span>
+        </button>
+        {open === item.id && <div className="pb-operation-detail">
+          <Status tone={item.status === 'posted' ? 'good' : 'neutral'}>{operationStatus[item.status] ?? 'Статус не указан'}</Status>
+          {memberNames?.has(item.actorId) && <small>{memberNames.get(item.actorId)}</small>}
+          {item.products?.map((product, index) => <small key={index}>{product.name} · {product.quantity} шт.</small>)}
+          {item.postings?.map((posting, index) => <small key={index}>
+            {posting.account ? posting.account + ' · ' : ''}{formatMinor(posting.amountMinor)}
+          </small>)}
+          {item.note && <small>{item.note}</small>}
+          {item.profitMinor != null && <small>Валовая прибыль · {formatMinor(item.profitMinor)}</small>}
+        </div>}
+      </li>;
+    })}</ul> : <p className="pb-empty">{matching.length ? 'Операции с такими параметрами не найдены.' : 'Операций пока нет.'}</p>}
   </section>;
 }

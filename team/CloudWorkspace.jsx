@@ -14,6 +14,7 @@ import { Modal } from '../src/components/ui.jsx';
 import { SoloTransfer } from './SoloTransfer.jsx';
 import { readCloudFeed } from './cloudFeed.js';
 import { AnalyticsPanel } from '../src/product/AnalyticsPanel.jsx';
+import { today } from '../src/utils/format.js';
 
 const productCommands = ['purchase', 'sale', 'repair', 'repair_start', 'stock_adjustment'];
 const accountCommands = ['purchase', 'sale', 'repair', 'expense', 'deposit'];
@@ -23,6 +24,8 @@ const writePermissions = {
   purchase: ['trade.purchase', 'stock.read'], sale: ['trade.sale', 'stock.read'],
   repair: ['repair.finish', 'stock.read'], repair_start: ['repair.start', 'stock.read'], expense: ['finance.expense', 'finance.cash.read'],
   stock_adjustment: ['stock.adjust', 'stock.read'], deposit: ['finance.deposit'],
+  create_account: ['finance.accounts.manage', 'finance.cash.read'], rename_account: ['finance.accounts.manage', 'finance.cash.read'],
+  set_account_archived: ['finance.accounts.manage', 'finance.cash.read'], transfer: ['finance.transfer', 'finance.cash.read'],
   save_category: ['stock.categories.manage', 'stock.read'], edit_product: ['stock.edit', 'stock.read'],
   bulk_price: ['stock.bulk_edit', 'stock.planned_price.write', 'stock.read'],
   bulk_attributes: ['stock.bulk_edit', 'stock.edit', 'stock.read'],
@@ -49,6 +52,17 @@ function canRetry(command, permissions) {
 
 function commandFor(values, type, selection, categories) {
   const command = { type };
+  if (type === 'create_account' || type === 'rename_account') {
+    command.name = values.get('name').trim();
+    if (type === 'rename_account') Object.assign(command, { accountId: selection.id, expectedVersion: selection.version });
+  }
+  if (type === 'transfer') {
+    const fromAccountId = values.get('fromAccountId'), toAccountId = values.get('toAccountId');
+    if (fromAccountId === toAccountId) throw new Error('Выберите разные счета.');
+    const amountMinor = money(values.get('amount'));
+    if (amountMinor <= 0) throw new Error('Введите положительную сумму перевода.');
+    Object.assign(command, { fromAccountId, toAccountId, amountMinor, date: values.get('date'), note: values.get('note').trim() });
+  }
   if (productCommands.includes(type)) {
     if (selection) Object.assign(command, { productId: selection.id, expectedVersion: selection.version });
     else if (type !== 'purchase') throw new Error('Выберите товар.');
@@ -91,6 +105,7 @@ export function CloudWorkspace({ workspace, actor, api, onAccessChanged, route, 
   const [online, setOnline] = useState(navigator.onLine);
   const [connection, setConnection] = useState('connecting');
   const [period, setPeriod] = useState('month');
+  const [cashHistory, setCashHistory] = useState('cash');
   const [chosenType, setType] = useState('');
   const [selection, setSelection] = useState(null);
   const [productId, setProductId] = useState('');
@@ -231,7 +246,13 @@ export function CloudWorkspace({ workspace, actor, api, onAccessChanged, route, 
       if (!mounted.current) return;
       if ([400, 401, 403, 409].includes(error.status)) {
         savePending(null);
-        setFailure(error.status === 409 ? 'Операция отклонена. Проверьте остаток, кассу и актуальную версию товара.' : error.message);
+        const conflict = ({
+          create_account: 'Проверьте, свободно ли название счёта.',
+          rename_account: 'Проверьте название и актуальное состояние счёта.',
+          set_account_archived: 'Проверьте остаток и актуальное состояние счёта.',
+          transfer: 'Проверьте остаток и доступность обоих счетов.',
+        })[request.command.type] ?? 'Проверьте остаток, кассу и актуальную версию товара.';
+        setFailure(error.status === 409 ? 'Операция отклонена. ' + conflict : error.message);
       } else setFailure('Подтверждение не получено. После восстановления связи проверьте ту же операцию.');
       return false;
     } finally {
@@ -256,10 +277,13 @@ export function CloudWorkspace({ workspace, actor, api, onAccessChanged, route, 
   const permissions = data?.permissions ?? [];
   const allowed = Object.keys(writePermissions).filter(kind => writePermissions[kind].every(permission => permissions.includes(permission)));
   const actions = {
-    purchase: ['purchase', 'stock_adjustment'], sales: ['sale'], repairs: ['repair_start', 'repair'], finance: ['expense', 'deposit'],
+    purchase: ['purchase', 'stock_adjustment'], sales: ['sale'], repairs: ['repair_start', 'repair'],
+    finance: ['expense', 'deposit', 'transfer', 'create_account'],
   }[route] ?? [];
   const availableActions = actions.filter(kind => allowed.includes(kind));
-  const type = allowed.includes(chosenType) && actions.includes(chosenType) ? chosenType : '';
+  const type = allowed.includes(chosenType) &&
+    (actions.includes(chosenType) || (route === 'finance' && chosenType === 'rename_account' && selection)) ? chosenType : '';
+  const activeAccounts = data?.accounts.filter(item => !item.archived) ?? [];
   const available = online && connection === 'connected';
   const needsProduct = productCommands.includes(type);
   const mayReadStock = permissions.includes('stock.read');
@@ -341,6 +365,7 @@ export function CloudWorkspace({ workspace, actor, api, onAccessChanged, route, 
   const contextTitle = {
     purchase: 'Добавить товар', sale: 'Оформить продажу', repair: 'Завершить ремонт', repair_start: 'Передать в ремонт',
     stock_adjustment: 'Изменить остаток', expense: 'Учесть расход', deposit: 'Пополнить счёт',
+    create_account: 'Новый счёт', rename_account: 'Изменить счёт', transfer: 'Перевод между счетами',
   };
 
   const connectionStatus = !online ? (data ? 'Нет интернета. Показаны последние полученные данные.' : 'Нет интернета.') : {
@@ -351,6 +376,8 @@ export function CloudWorkspace({ workspace, actor, api, onAccessChanged, route, 
     api, scope, revision: data.cursor, online: available, permissionKey: permissions.join(','),
   };
   const mayReadCash = permissions.includes('finance.cash.read');
+  const cashHistoryVisible = route === 'finance' && mayReadCash && mayReadHistory;
+  const historyKind = route === 'sales' ? 'sale' : route === 'repairs' ? 'repair' : cashHistoryVisible ? cashHistory : null;
   const canPrice = permissions.includes('stock.planned_price.write');
   const canBulk = allowed.includes('bulk_price') || allowed.includes('bulk_attributes');
   const editing = route === 'purchase' && (editor === 'bulk' ? canBulk : allowed.includes({ category: 'save_category', product: 'edit_product' }[editor]))
@@ -383,10 +410,13 @@ export function CloudWorkspace({ workspace, actor, api, onAccessChanged, route, 
     />}
     {data && !analyticsOpen && !type && route === 'finance' && (mayReadCash || availableActions.length > 0) &&
       <section className="pb-finance-primary pb-panel" aria-label="Баланс и действия">
-        {mayReadCash && <CashAccounts accounts={data.accounts} />}
+        {mayReadCash && <CashAccounts accounts={data.accounts} disabled={!available || !!pending || sending}
+          onEdit={allowed.includes('rename_account') ? account => start('rename_account', account) : undefined} />}
         {availableActions.length > 0 && <div className="pb-actions pb-finance-actions" role="group" aria-label="Быстрые действия">
           {availableActions.map(kind =>
-            <button key={kind} className="secondary" onClick={() => start(kind)} disabled={!available || !!pending}><Plus size={17} />{contextTitle[kind]}</button>)}
+            <button key={kind} className="secondary" onClick={() => start(kind)}
+              disabled={!available || !!pending || sending || (kind === 'transfer' && activeAccounts.length < 2)}>
+              <Plus size={17} />{contextTitle[kind]}</button>)}
         </div>}
       </section>}
     {(!available || !stockDetail || !tradeOpen) &&
@@ -482,19 +512,51 @@ export function CloudWorkspace({ workspace, actor, api, onAccessChanged, route, 
           {accountCommands.includes(type) && <>
             <label>{['purchase', 'sale'].includes(type) ? 'Цена за единицу, ₽' : 'Сумма, ₽'}<input key={type === 'sale' ? selection?.id : type} name="amount" inputMode="decimal"
               defaultValue={type === 'sale' ? priceInput(selection?.plannedPriceMinor) : undefined} required /></label>
-            <label>Счёт<select name="accountId" required>{data.accounts.filter(item => !item.archived).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            <label>Счёт<select name="accountId" required>{activeAccounts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           </>}
-          <button type="submit" disabled={type === 'purchase' && !selection && !permissions.includes('stock.create')}>
-            {sending ? 'Ожидаем подтверждения…' : 'Провести операцию'}<ArrowRight size={16} />
+          {['create_account', 'rename_account'].includes(type) && <label>Название счёта
+            <input name="name" defaultValue={selection?.name ?? ''} minLength={2} maxLength={100} required />
+          </label>}
+          {type === 'rename_account' && <>
+            {!selection.archived && BigInt(selection.balanceMinor) !== 0n &&
+              <p className="pb-empty">Архивировать можно счёт с нулевым остатком.</p>}
+            <button className="secondary" type="button" disabled={!selection.archived && BigInt(selection.balanceMinor) !== 0n}
+              onClick={() => send({ id: crypto.randomUUID(), command: { type: 'set_account_archived',
+                accountId: selection.id, expectedVersion: selection.version, archived: !selection.archived } })}>
+              {selection.archived ? 'Вернуть из архива' : 'В архив'}
+            </button>
+          </>}
+          {type === 'transfer' && <>
+            <div className="group-fields">
+              <label>Со счёта<select name="fromAccountId" defaultValue={activeAccounts[0]?.id ?? ''} required>
+                {activeAccounts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select></label>
+              <label>На счёт<select name="toAccountId" defaultValue={activeAccounts[1]?.id ?? ''} required>
+                {activeAccounts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select></label>
+            </div>
+            <label>Сумма, ₽<input name="amount" inputMode="decimal" required /></label>
+            <label>Дата<input name="date" type="date" defaultValue={today()} max={today()} required /></label>
+            <label>Комментарий<input name="note" maxLength={500} /></label>
+          </>}
+          <button type="submit" disabled={type === 'purchase' && !selection && !permissions.includes('stock.create')
+            || type === 'transfer' && activeAccounts.length < 2}>
+            {sending ? 'Ожидаем подтверждения…' : type === 'transfer' ? 'Перевести'
+              : ['create_account', 'rename_account'].includes(type) ? 'Сохранить' : 'Провести операцию'}<ArrowRight size={16} />
           </button>
         </fieldset>
       </form>}
       {!analyticsOpen && !type && !stockDetail && mayReadHistory && ['dashboard', 'sales', 'repairs', 'finance', 'history'].includes(route) && <>
         {route === 'history' && <PeriodSelect value={period} onChange={setPeriod} />}
-        <TeamHistory key={route + ':' + period} {...historyProps} period={period}
-          title={route === 'sales' ? 'Операции продаж' : route === 'repairs' ? 'История ремонта' : route === 'finance' && mayReadCash ? 'Движение по счетам' : 'Последние операции'}
+        {cashHistoryVisible && <div className="pb-tabs" role="group" aria-label="История счетов">
+          <button type="button" aria-pressed={cashHistory === 'cash'} onClick={() => setCashHistory('cash')}>Движение по счетам</button>
+          <button type="button" aria-pressed={cashHistory === 'transfer'} onClick={() => setCashHistory('transfer')}>Переводы</button>
+        </div>}
+        <TeamHistory key={route + ':' + period + ':' + historyKind} {...historyProps} period={period}
+          title={historyKind === 'transfer' ? 'Переводы между счетами' : route === 'sales' ? 'Операции продаж'
+            : route === 'repairs' ? 'История ремонта' : historyKind === 'cash' ? 'Движение по счетам' : 'Последние операции'}
           latest={route === 'dashboard'} onHistory={route === 'dashboard' ? () => navigate('history') : undefined}
-          kind={route === 'sales' ? 'sale' : route === 'repairs' ? 'repair' : route === 'finance' && mayReadCash ? 'cash' : null}
+          kind={historyKind}
           fallback={data.operations} />
       </>}
       {!analyticsOpen && !type && !stockDetail && permissions.includes('data.export') && ['sales','finance','history','team'].includes(route) &&

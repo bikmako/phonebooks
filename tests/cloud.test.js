@@ -30,6 +30,11 @@ async function feed(user, space, cursor = null) {
   return row.result;
 }
 const funding = amountMinor => ({ type: 'deposit', amountMinor, accountId });
+async function history(user, space, kind) {
+  const [row] = await asUser(db, user, 'select public.phonebooks_team_operation_history($1,$2,null,$3,null,null,0) as result',
+    [space, user.sub, kind]);
+  return row.result;
+}
 const purchase = (tracking, quantity, unitPriceMinor) => ({
   type: 'purchase', name: 'Товар', categoryId: 'other', tracking, quantity, unitPriceMinor, accountId,
 });
@@ -138,6 +143,10 @@ test('Solo preview and import preserve legacy stock and financial totals, with r
   assert.equal(data.totals.revenue_minor, material.summary.revenueMinor);
   assert.equal(data.operations.length, material.summary.operations);
   assert.ok(data.operations.every(item => item.actorId === null));
+  const transfers = await history(owner, space, 'transfer');
+  assert.equal(transfers.items.length, material.operations.filter(entry => entry.type === 'transfer').length);
+  assert.ok(transfers.items.length > 0);
+  assert.ok(transfers.items.every(entry => entry.actorId === null && entry.postings.length === 2));
   const individual = await db.query("select * from phonebooks_team_private.inventory_totals($1,$2)", [space, owner.sub]);
   assert.equal(Number(individual.rows[0].revenue_minor), 0);
   assert.deepEqual(JSON.parse(asFile).snapshot, original);
@@ -146,6 +155,117 @@ test('Solo preview and import preserve legacy stock and financial totals, with r
   await command(owner, space, { type: 'sale', productId: accessory.id, expectedVersion: accessory.version,
     quantity: 1, unitPriceMinor: 1500, accountId: data.accounts.find(item => !item.archived).id });
   assert.equal((await feed(owner, space)).totals.revenue_minor, material.summary.revenueMinor + 1500);
+
+  const ready = await feed(owner, space);
+  const source = ready.accounts.find(item => !item.archived && BigInt(item.balanceMinor) >= 101n);
+  const target = ready.accounts.find(item => !item.archived && item.id !== source.id);
+  await command(owner, space, { type:'transfer', fromAccountId:source.id, toAccountId:target.id, amountMinor:101 });
+  const updated = await feed(owner, space, ready.cursor);
+  assert.deepEqual(updated.totals, ready.totals);
+  assert.equal(updated.accounts.find(item => item.id === source.id).balanceMinor, String(BigInt(source.balanceMinor)-101n));
+  assert.equal(updated.accounts.find(item => item.id === target.id).balanceMinor, String(BigInt(target.balanceMinor)+101n));
+});
+
+test('Team manages ledger accounts and records a neutral, idempotent transfer in one revision', async () => {
+  const owner = await employee();
+  const space = await workspace(owner);
+  const request = randomUUID();
+  const create = { type:'create_account', name:'Банковский счёт' };
+  const { accountId:bank, revision } = await command(owner, space, create, request);
+  assert.deepEqual(await command(owner, space, create, request), { accountId:bank, revision });
+  await assert.rejects(command(owner, space, { ...create, name:' банКовский счёт ' }), { code:'PT409' });
+  await command(owner, space, funding(50000));
+  const before = await feed(owner, space);
+  const beforeFlow = await history(owner, space, 'cash');
+  const [beforeStats] = await asUser(db, owner, 'select public.phonebooks_team_stats($1,$2,null,null,null) as result', [space, owner.sub]);
+  const transfer = {type:'transfer', fromAccountId:accountId, toAccountId:bank, amountMinor:15025, note:'На закупки'};
+  const transferId = randomUUID();
+  const posted = await command(owner, space, transfer, transferId);
+  assert.deepEqual(await command(owner, space, transfer, transferId), posted);
+  await assert.rejects(command(owner, space, { ...transfer, amountMinor:17025 }, transferId), { code:'PT409' });
+  await assert.rejects(command(owner, space, { ...transfer, toAccountId:accountId }), { code:'PT400' });
+  await assert.rejects(command(owner, space, { ...transfer, date:'2025-02-30' }), { code:'PT400' });
+  await assert.rejects(command(owner, space, { ...transfer, amountMinor:34976 }), { code:'PT409' });
+
+  const delta = await feed(owner, space, before.cursor);
+  assert.equal(delta.cursor, posted.revision);
+  assert.deepEqual(delta.totals, before.totals);
+  assert.deepEqual(Object.fromEntries(delta.accounts.map(row => [row.id,row.balanceMinor])),
+    { [accountId]:'34975', [bank]:'15025' });
+  const [entry] = (await history(owner, space, 'transfer')).items;
+  assert.equal(entry.note, 'На закупки');
+  assert.equal(entry.actorId, owner.sub);
+  assert.deepEqual(entry.postings, [{account:'Касса', amountMinor:'-15025'},{account:'Банковский счёт', amountMinor:'15025'}]);
+  assert.deepEqual((await history(owner, space, 'cash')).flow, beforeFlow.flow);
+  const [afterStats] = await asUser(db, owner, 'select public.phonebooks_team_stats($1,$2,null,null,null) as result', [space, owner.sub]);
+  for (const field of ['cashMinor','revenueMinor','grossMinor','netMinor','expensesMinor']) {
+    assert.equal(afterStats.result[field], beforeStats.result[field]);
+  }
+
+  const original = delta.accounts.find(row => row.id === bank);
+  const rename = {type:'rename_account', accountId:bank, expectedVersion:original.version, name:'Расчётный'};
+  const archive = {type:'set_account_archived', accountId:bank, expectedVersion:original.version, archived:true};
+  await assert.rejects(command(owner, space, archive), { code:'PT409' });
+  await command(owner, space, rename);
+  await assert.rejects(command(owner, space, rename), { code:'PT409' });
+  await command(owner, space, { ...transfer, fromAccountId:bank, toAccountId:accountId });
+  const [bankNow] = (await feed(owner, space)).accounts.filter(row => row.id === bank);
+  await command(owner, space, { ...archive, expectedVersion:bankNow.version });
+  const [archived] = (await feed(owner, space)).accounts.filter(row => row.id === bank);
+  assert.deepEqual([archived.archived, archived.balanceMinor], [true,'0']);
+  await assert.rejects(command(owner, space, transfer), { code:'PT409' });
+  await assert.rejects(command(owner, space, { ...funding(10), accountId:bank }), { code:'PT400' });
+  await command(owner, space, { ...archive, archived:false, expectedVersion:archived.version });
+  await command(owner, space, { ...funding(1000), accountId:bank });
+  await command(owner, space, { type:'expense', accountId:bank, amountMinor:25 });
+  assert.equal((await feed(owner, space)).accounts.find(row => row.id === bank).balanceMinor, '975');
+  assert.equal((await history(owner, space, 'transfer')).items.length, 2);
+});
+
+test('individual Team finance grants do not bypass cash visibility, history or workspace boundaries', async () => {
+  const [owner, staff] = await Promise.all([employee(), employee()]);
+  const space = await workspace(owner);
+  const other = await workspace(staff);
+  const create = {type:'create_account', name:'Резерв'};
+  const { accountId:bank } = await command(owner, space, create);
+  const { accountId:foreign } = await command(staff, other, create);
+  await command(owner, space, funding(1000));
+  await db.query("insert into phonebooks_team_private.memberships(workspace_id,user_id,role) values($1,$2,'employee')", [space, staff.sub]);
+  let revision = 1;
+  const overrides = {};
+  const grant = async (permission, allowed = true) => {
+    overrides[permission] = allowed;
+    await asUser(db, owner, "select public.phonebooks_team_manage($1,$2,'set_member',$3)",
+      [space, owner.sub, { userId:staff.sub, roleId:'employee', revision, overrides }]);
+    revision++;
+  };
+  const transfer = {type:'transfer', fromAccountId:accountId, toAccountId:bank, amountMinor:300, note:'Закрытая заметка'};
+  await assert.rejects(command(staff, space, create), { code:'PT403' });
+  await grant('finance.accounts.manage');
+  await grant('finance.transfer');
+  await assert.rejects(command(staff, space, transfer), { code:'PT403' });
+  assert.ok((await feed(staff, space)).accounts.every(item => !Object.hasOwn(item,'balanceMinor') && !Object.hasOwn(item,'version')));
+  await grant('finance.cash.read');
+  await grant('finance.transfer', false);
+  await command(staff, space, { ...create, name:'Счёт сотрудника' });
+  await assert.rejects(command(staff, space, transfer), { code:'PT403' });
+  await grant('finance.accounts.manage', false);
+  await grant('finance.transfer');
+  await assert.rejects(command(staff, space, { ...transfer, toAccountId:foreign }), { code:'PT409' });
+  await assert.rejects(command(staff, space, create), { code:'PT403' });
+  const request = randomUUID();
+  const receipt = await command(staff, space, transfer, request);
+  assert.equal((await feed(staff, space)).accounts.find(row => row.id === bank).balanceMinor, '300');
+  assert.ok((await feed(staff, space)).accounts.every(item => !Object.hasOwn(item,'version')));
+  await assert.rejects(history(staff, space, 'transfer'), { code:'PT403' });
+  await grant('finance.history.read');
+  assert.equal((await history(staff, space, 'transfer')).items[0].id, receipt.operationId);
+  await grant('finance.transfer', false);
+  await assert.rejects(command(staff, space, transfer, request), { code:'PT403' });
+  await grant('finance.cash.read', false);
+  await assert.rejects(history(staff, space, 'transfer'), { code:'PT403' });
+  const detail = (await history(staff, space, null)).items.find(item => item.id === receipt.operationId);
+  assert.ok(detail && !Object.hasOwn(detail,'note') && !Object.hasOwn(detail,'postings'));
 });
 
 test('Team imports the new Solo warehouse with its repair history, price and reconciled balances', async () => {

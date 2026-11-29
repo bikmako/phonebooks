@@ -238,6 +238,45 @@ function samples(result) {
     .map(line => JSON.parse(line.slice(3)));
 }
 
+test('a concurrent transfer cannot spend the source balance twice', { skip: !enabled, timeout: 30_000 }, async () => {
+  const { workspace, members: [leader, manager] } = await loadFixture(2, 0, 1000);
+  const firstAccount = randomUUID();
+  const secondAccount = randomUUID();
+  const setup = await psql(`
+insert into phonebooks_team_private.member_overrides values
+  ('${workspace}','${manager.member}','finance.transfer',true);
+${timed(leader, command(leader.member, firstAccount, {type:'create_account',name:'Расчётный'},workspace))}
+${timed(leader, command(leader.member, secondAccount, {type:'create_account',name:'Резерв'},workspace))}
+`);
+  assert.equal(setup.code, 0, setup.stderr);
+  const transfer = {type:'transfer', fromAccountId:account, toAccountId:'ac:'+firstAccount, amountMinor:700};
+  const firstRequest = randomUUID();
+  let notify;
+  const acquired = new Promise(resolve => { notify = resolve; });
+  const first = psql(timed(leader, `${command(leader.member, firstRequest, transfer, workspace)}
+\\echo phonebooks-transfer-locked
+select pg_sleep(0.8);`), output => { if (output.includes('phonebooks-transfer-locked')) notify(); });
+  await Promise.race([acquired, first.then(result => assert.fail(result.stderr || 'Transfer did not take the workspace lock'))]);
+  const second = await psql(timed(manager, '\\set VERBOSITY verbose\n' +
+    command(manager.member, randomUUID(), {...transfer, toAccountId:'ac:'+secondAccount}, workspace)));
+  assert.equal((await first).code, 0);
+  assert.notEqual(second.code, 0);
+  assert.match(second.stderr, /PT409/);
+  const after = await psql(timed(leader, command(leader.member, firstRequest, transfer, workspace))+`
+select count(*)||','||sum(amount_minor)||','||min(amount_minor)||','||max(amount_minor)
+from phonebooks_team_private.inventory_postings where workspace_id='${workspace}';
+select string_agg(balance::text,',' order by balance) from (
+  select a.opening_balance_minor+coalesce(m.delta_minor,0) balance
+  from phonebooks_team_private.inventory_accounts a left join phonebooks_team_private.inventory_account_movements m
+    on m.workspace_id=a.workspace_id and m.account_id=a.id
+  where a.workspace_id='${workspace}'
+) balances;
+select count(*)||','||sum(amount_minor) from phonebooks_team_private.team_audit where workspace_id='${workspace}' and kind='transfer';
+`);
+  assert.equal(after.code, 0, after.stderr);
+  assert.deepEqual(after.stdout.trim().split(/\r?\n/).slice(-3), ['2,0,-700,700','0,300,700','1,700']);
+});
+
 test('pilot load at 2, 5, 10 and 20 PostgreSQL sessions with bounded sync and mixed commands', { skip: !enabled, timeout: 120_000 }, async () => {
   const prepared = await psql(sampleSetup);
   assert.equal(prepared.code,0,prepared.stderr);

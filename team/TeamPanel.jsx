@@ -4,6 +4,8 @@ import { formatMinor as money } from './CloudReports.jsx';
 const groups = ['Склад', 'Торговые операции', 'Ремонт', 'Финансы', 'Аналитика', 'Данные', 'Управление командой'];
 const actions = {
   reservation: 'Бронирование', customer_return: 'Возврат покупателя', supplier_return: 'Возврат поставщику',
+  transfer: 'Перевод между счетами', 'account.create': 'Создание счёта', 'account.rename': 'Переименование счёта',
+  'account.archive': 'Архивирование счёта', 'account.restore': 'Возврат счёта из архива',
   'workspace.rename': 'Изменение названия предприятия', 'category.save': 'Изменение категории', purchase: 'Закупка', sale: 'Продажа', repair: 'Завершение ремонта', repair_start: 'Передача в ремонт', expense: 'Расход', deposit: 'Пополнение кассы',
   stock_adjustment: 'Корректировка остатка', 'product.edit': 'Редактирование товара', 'role.create': 'Создание роли',
   'role.edit': 'Изменение роли', 'role.archive': 'Архивирование роли', 'member.role': 'Назначение роли',
@@ -115,7 +117,8 @@ function DateFields({ filter, update }) {
 
 function AuditDetails({ event, names }) {
   const labelKeys = { status: 'Статус', productId: 'Товар', name: 'Название', role: 'Роль', revoked: 'Доступ отозван',
-    permission: 'Разрешение', allowed: 'Разрешено', grants: 'Права', category: 'Категория', tracking: 'Тип учёта', amountMinor: 'Сумма' };
+    permission: 'Разрешение', allowed: 'Разрешено', grants: 'Права', category: 'Категория', tracking: 'Тип учёта',
+    archived: 'В архиве', amountMinor: 'Сумма' };
   function values(changes) {
     return Object.entries(changes ?? {}).filter(([, value]) => value !== null).map(([key, value]) =>
       <div key={key}>{labelKeys[key] ?? key} · {key === 'amountMinor' ? money(value) : Array.isArray(value) ? value.join(', ') : String(value)}</div>);

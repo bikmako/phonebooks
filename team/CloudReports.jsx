@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ChartNoAxesCombined, Coins, Smartphone, Wallet, Wrench } from 'lucide-react';
+import { ChartNoAxesCombined, Coins, Pencil, Smartphone, Wallet, Wrench } from 'lucide-react';
 import { FinanceChart } from '../src/product/FinanceChart.jsx';
 import { Metrics, PeriodSelect, SectionTitle } from '../src/product/ui.jsx';
 import { addDays, formatShortDate, getPeriod, parseDate, toISODate, today } from '../src/utils/format.js';
@@ -7,13 +7,29 @@ import { addDays, formatShortDate, getPeriod, parseDate, toISODate, today } from
 import { formatMinorMoney as formatMinor } from '../src/utils/format.js';
 export { formatMinor };
 
-export function CashAccounts({ accounts }) {
-  const visible = accounts.filter(account => !account.archived && Object.hasOwn(account, 'balanceMinor'));
+export function CashAccounts({ accounts, onEdit, disabled }) {
+  const visible = accounts.filter(account => Object.hasOwn(account, 'balanceMinor'));
+  const active = visible.filter(account => !account.archived);
+  const archived = visible.filter(account => account.archived);
+  const total = visible.reduce((sum, account) => sum + BigInt(account.balanceMinor), 0n);
+  const rows = items => items.map(account => <div key={account.id} className="pb-account-row">
+    <dt><span>{account.name}</span>
+      {onEdit && account.version != null && <button type="button" className="pb-icon-button"
+        aria-label={'Изменить счёт «' + account.name + '»'} disabled={disabled} onClick={() => onEdit(account)}><Pencil size={16} /></button>}
+    </dt>
+    <dd>{formatMinor(account.balanceMinor)}</dd>
+  </div>);
   return <div aria-label="Касса и счета">
     <SectionTitle>Касса и счета</SectionTitle>
-    {visible.length ? <dl className="metric-list">{visible.map(account =>
-      <div key={account.id}><dt>{account.name}</dt><dd>{formatMinor(account.balanceMinor)}</dd></div>)}</dl>
-      : <p className="pb-empty">Нет активных счетов.</p>}
+    <dl className="metric-list">
+      <div><dt>Общий баланс предприятия</dt><dd>{formatMinor(total)}</dd></div>
+      {rows(active)}
+    </dl>
+    {!active.length && <p className="pb-empty">Нет активных счетов.</p>}
+    {archived.length > 0 && <details>
+      <summary>Архив счетов</summary>
+      <dl className="metric-list">{rows(archived)}</dl>
+    </details>}
   </div>;
 }
 
