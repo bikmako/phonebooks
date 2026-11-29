@@ -8,7 +8,13 @@ import { nodeHandler } from "./node-http.js";
 import worker from "./team-worker.js";
 
 const externalUrl = new URL(process.env.RENDER_EXTERNAL_URL);
-if (externalUrl.protocol !== "https:") throw new Error("Team staging requires an HTTPS origin.");
+if (externalUrl.protocol !== "https:") throw new Error("Team requires an HTTPS origin.");
+
+const supabaseUrl = new URL(process.env.SUPABASE_URL);
+if (supabaseUrl.protocol !== "https:" || !/^[a-z0-9]+\.supabase\.co$/.test(supabaseUrl.hostname) ||
+    supabaseUrl.hostname === "maenpxxckszeaircuqmr.supabase.co" || supabaseUrl.href !== supabaseUrl.origin + "/") {
+  throw new Error("Team production requires a separate HTTPS Supabase project.");
+}
 
 const assetRoot = fileURLToPath(new URL("../dist-team", import.meta.url));
 const mimeTypes = {
@@ -52,7 +58,7 @@ const authRate = {
 };
 
 const env = {
-  SUPABASE_URL: "https://maenpxxckszeaircuqmr.supabase.co",
+  SUPABASE_URL: supabaseUrl.origin,
   SUPABASE_PUBLISHABLE_KEY: process.env.SUPABASE_PUBLISHABLE_KEY,
   PHONEBOOKS_SOLO_URL: process.env.PHONEBOOKS_SOLO_URL,
   PHONEBOOKS_IMPORT_KEY: process.env.PHONEBOOKS_IMPORT_KEY,
