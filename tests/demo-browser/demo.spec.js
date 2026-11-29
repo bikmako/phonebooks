@@ -68,6 +68,7 @@ for (const mode of ['solo', 'team']) {
     })));
     expect(new Set(actionSizes.map(size => size.height)).size).toBe(1);
     expect(new Set(actionSizes.map(size => size.radius)).size).toBe(1);
+    await expect(page.locator('main .pb-metrics')).toBeVisible();
     const actionsAbove = await quick.evaluate(group => {
       const metrics = group.closest('main').querySelector('.pb-metrics');
       return metrics && group.getBoundingClientRect().bottom <= metrics.getBoundingClientRect().top;
