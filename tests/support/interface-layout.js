@@ -132,22 +132,34 @@ export async function interfaceMatrix(page, { url, solo }) {
         expect(frame.delta, view).toBeLessThan(1);
         expect(frame.nav, view).toBe(width >= 900 ? 'flex' : 'none');
         await expect(main).toHaveCSS('font-family', /Manrope/);
+        if (route === 'dashboard') {
+          await expect(main.locator('.pb-metrics')).toHaveCount(1);
+          await expect(main.getByRole('button', { name: 'Оформить продажу', exact: true })).toBeVisible();
+          expect(await main.evaluate(element => {
+            const actions = element.querySelector('.pb-overview-actions');
+            const history = [...element.querySelectorAll('h2')].find(item => item.textContent === 'Последние операции');
+            return actions.getBoundingClientRect().bottom <= history.getBoundingClientRect().top;
+          }), view).toBe(true);
+        }
         if (finance) {
           await controlAlignment(main.getByRole('group', { name: 'Быстрые действия' }));
           expect(await main.evaluate(element => {
             const heading = element.querySelector('.pb-heading');
             const finance = element.querySelector('.pb-finance-primary');
-            const metrics = [...element.querySelectorAll('.pb-metrics, .pb-chart, .pb-report-toolbar')];
+            const metrics = [...element.querySelectorAll('.pb-metrics, .pb-chart, .pb-report-toolbar')]
+              .filter(item => item.getBoundingClientRect().height > 0);
             return heading.getBoundingClientRect().bottom <= finance.getBoundingClientRect().top &&
               metrics.length > 0 && metrics.every(item => finance.getBoundingClientRect().bottom <= item.getBoundingClientRect().top);
           }), view).toBe(true);
         }
         if (stock) {
           const actions = main.getByRole('group', { name: 'Действия склада' });
-          for (const name of ['Добавить товар', solo ? 'Новая категория' : 'Категории товаров', 'Массовое редактирование']) {
-            await expect(actions.getByRole('button', { name, exact: true })).toBeVisible();
-          }
-          await controlAlignment(actions);
+          const tools = actions.getByText('Инструменты склада', { exact: true });
+          const category = actions.getByRole('button', { name: solo ? 'Новая категория' : 'Категории товаров', exact: true });
+          const bulk = actions.getByRole('button', { name: 'Массовое редактирование', exact: true });
+          await expect(actions.getByRole('button', { name: 'Добавить товар', exact: true })).toBeVisible();
+          await expect(bulk).toBeHidden();
+          await controlAlignment(actions, ':scope > button, summary');
           expect(await actions.evaluate(group => {
             const search = group.previousElementSibling;
             const list = group.nextElementSibling;
@@ -155,6 +167,12 @@ export async function interfaceMatrix(page, { url, solo }) {
               search.getBoundingClientRect().bottom <= group.getBoundingClientRect().top &&
               group.getBoundingClientRect().bottom <= list.getBoundingClientRect().top;
           }), view).toBe(true);
+          await tools.click();
+          await expect(category).toBeVisible();
+          await expect(bulk).toBeVisible();
+          await contrast(actions, view + ' / инструменты склада');
+          await tools.click();
+          await expect(bulk).toBeHidden();
         }
         if (route === 'repairs' && !solo) await controlAlignment(main.getByRole('group', { name: 'Действия ремонта' }), 'button, select');
         if (route === 'accessories') {
@@ -163,7 +181,10 @@ export async function interfaceMatrix(page, { url, solo }) {
           await controlAlignment(actions);
         }
         await contrast(page.locator('.pb-shell'), view);
-        if (route === 'dashboard' && solo) {
+        if (route === 'dashboard' && solo && width >= 900) {
+          await expect(main.getByRole('button', { name: 'Новая операция', exact: true })).toBeHidden();
+        }
+        if (solo && (route === 'dashboard' && width < 900 || route === 'history' && width >= 900)) {
           const invoker = page.getByRole('button', { name: width >= 900 ? 'Новая операция' : 'Создать операцию', exact: true });
           await invoker.click();
           const dialog = page.getByRole('dialog', { name: 'Новая операция' });

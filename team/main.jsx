@@ -234,7 +234,7 @@ function TeamApp() {
   const mayAdd = permissions.includes('stock.read') && permissions.includes('trade.purchase');
   const add = mayAdd ? () => { navigate('purchase'); setAddRequest(value => value + 1); } : undefined;
   return <AppShell route={active} navigate={navigate} mode="Team" identity={data.selected?.name ?? data.account.email}
-    enabled={enabled} switchUrl={config.soloUrl} onAdd={add}
+    enabled={enabled} switchUrl={config.soloUrl} onAdd={active === 'dashboard' ? undefined : add}
     tools={<>
       <ThemeToggle />
       {enabled.includes('search') && <button className="pb-icon-button" onClick={() => navigate('search')} aria-label="Глобальный поиск"><Search size={19} /></button>}

@@ -1,13 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { ChartNoAxesCombined, Coins, Pencil, Smartphone, Wallet, Wrench } from 'lucide-react';
+import React, { useEffect, useId, useState } from 'react';
+import { ChartNoAxesCombined, ChevronDown, Coins, Pencil, Smartphone, Wallet, Wrench } from 'lucide-react';
 import { FinanceChart } from '../src/product/FinanceChart.jsx';
-import { Metrics, PeriodSelect, SectionTitle } from '../src/product/ui.jsx';
+import { Disclosure, Metrics, PeriodSelect, SectionTitle } from '../src/product/ui.jsx';
 import { addDays, formatShortDate, getPeriod, parseDate, toISODate, today } from '../src/utils/format.js';
 
 import { formatMinorMoney as formatMinor } from '../src/utils/format.js';
 export { formatMinor };
 
-export function CashAccounts({ accounts, onEdit, disabled }) {
+export function CashAccounts({ accounts, onEdit, disabled, children }) {
+  const [accountsOpen, setAccountsOpen] = useState(false);
+  const accountsId = useId();
   const visible = accounts.filter(account => Object.hasOwn(account, 'balanceMinor'));
   const active = visible.filter(account => !account.archived);
   const archived = visible.filter(account => account.archived);
@@ -21,15 +23,22 @@ export function CashAccounts({ accounts, onEdit, disabled }) {
   </div>);
   return <div aria-label="Касса и счета">
     <SectionTitle>Касса и счета</SectionTitle>
-    <dl className="metric-list">
+    <dl className="metric-list pb-cash-total">
       <div><dt>Общий баланс предприятия</dt><dd>{formatMinor(total)}</dd></div>
-      {rows(active)}
     </dl>
-    {!active.length && <p className="pb-empty">Нет активных счетов.</p>}
-    {archived.length > 0 && <details>
-      <summary>Архив счетов</summary>
-      <dl className="metric-list">{rows(archived)}</dl>
-    </details>}
+    {children}
+    <button className="pb-cash-accounts-toggle" type="button" aria-expanded={accountsOpen} aria-controls={accountsId}
+      onClick={() => setAccountsOpen(open => !open)}>
+      Счета<ChevronDown size={16} aria-hidden="true" />
+    </button>
+    <div id={accountsId} className="pb-cash-accounts" data-collapsed={!accountsOpen}>
+      {active.length > 0 ? <dl className="metric-list">{rows(active)}</dl>
+        : <p className="pb-empty">Нет активных счетов.</p>}
+      {archived.length > 0 && <details>
+        <summary>Архив счетов</summary>
+        <dl className="metric-list">{rows(archived)}</dl>
+      </details>}
+    </div>
   </div>;
 }
 
@@ -62,6 +71,7 @@ export function CloudReports({ data, workspaceId, actor, api, route, online, nav
   const mine = personal && (own || !company);
   const canRead = company || personal;
   const chart = route === 'finance';
+  const canShowChart = chart && canRead && permissions.includes('finance.revenue.read');
   const reportKey = [workspaceId, actor, permissions.join(','), data.cursor, route, period, mine].join(':');
 
   useEffect(() => {
@@ -132,12 +142,15 @@ export function CloudReports({ data, workspaceId, actor, api, route, online, nav
     {current?.error && <p role="alert" className="notice error">{current.error}</p>}
     {canRead && !stats && !current?.error && <p className="pb-empty" role="status">{online ? 'Загружаем показатели…' : 'Показатели недоступны без подключения.'}</p>}
     {!canRead && route === 'dashboard' && !metrics.length && <p className="pb-empty">У вашей роли нет доступа к показателям предприятия.</p>}
-    {chart && stats && Object.hasOwn(stats, 'revenueMinor') && <section className="pb-report">
-      <SectionTitle>Динамика</SectionTitle>
-      {current.rows ? <FinanceChart data={current.rows} series={[
+    {canShowChart && <Disclosure label="Динамика">
+      {current?.rows ? <FinanceChart data={current.rows} series={[
         { key: 'income', label: 'Выручка' },
         ...(Object.hasOwn(stats, 'grossMinor') || Object.hasOwn(stats, 'netMinor') ? [{ key: 'profit', label: Object.hasOwn(stats, 'netMinor') ? 'Чистая прибыль' : 'Валовая прибыль' }] : []),
-      ]} /> : <p className="pb-empty" role="status">{current.chartError ? 'Не удалось загрузить график.' : 'Загружаем график…'}</p>}
-    </section>}
+      ]} /> : <p className="pb-empty" role="status">
+        {!online && !stats ? 'График недоступен без подключения.'
+          : current?.chartError || current?.error || (stats && !Object.hasOwn(stats, 'revenueMinor'))
+            ? 'Не удалось загрузить график.' : 'Загружаем график…'}
+      </p>}
+    </Disclosure>}
   </>;
 }

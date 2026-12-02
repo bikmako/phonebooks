@@ -1,5 +1,4 @@
 .pb-desktop-add { display: none; }
-.pb-overview-actions { margin-top: 20px; }
 .pb-positive, .pb-metric > .pb-positive { color: var(--pb-good); }
 .pb-negative, .pb-metric > .pb-negative { color: var(--pb-loss); }
 .pb-stock-form .pb-back { margin-bottom: 14px; }
@@ -14,7 +13,6 @@
 .pb-stock-controls > :first-child { flex: 1 1 200px; min-width: 0; }
 .pb-stock-controls select { padding-inline: 8px; min-height: var(--pb-control-height); border: 1px solid var(--pb-line); border-radius: var(--pb-control-radius); background: var(--pb-surface); }
 .pb-stock-controls label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
-.pb-finance-chart { margin-bottom: 20px; }
 .pb-account-icon { background: var(--pb-panel); color: var(--pb-ink); }
 .pb-account-archived, .pb-sale-cancelled { background: var(--pb-panel); }
 .pb-finance-flow > div { display: flex; justify-content: space-between; gap: 14px; padding: 8px 2px; border-bottom: 1px solid var(--pb-line); }
@@ -53,7 +51,6 @@
 .pb-catalog .pb-toolbar > select { flex: 0 1 auto; width: auto; max-width: 100%; }
 @media (max-width: 420px) {
   .pb-catalog .pb-toolbar > select { flex: 1 1 110px; }
-  .pb-finance-tools > .pb-period { flex: 1 0 100%; }
 }
 .pb-catalog-form, .pb-catalog-form label { display: grid; gap: 6px; min-width: 0; }
 .pb-catalog-form { gap: 12px; margin-top: 12px; }

@@ -33,7 +33,7 @@ import { FinanceChart } from "../product/FinanceChart.jsx";
 import { AnalyticsPanel } from '../product/AnalyticsPanel.jsx';
 import { isDemo } from '../demo/mode.js';
 import { prepareSoloAnalytics, soloAnalytics } from '../domain/analytics.js';
-import { Metrics, PeriodSelect, SectionTitle } from "../product/ui.jsx";
+import { Disclosure, Metrics, PeriodSelect, SectionTitle } from "../product/ui.jsx";
 import { getAccountBalances, getStats } from "../utils/calculations.js";
 import { getChartData } from "../utils/chartData.js";
 import { getAllOperations } from "../utils/operations.js";
@@ -226,8 +226,8 @@ function FinanceOverview({ initialTab: s, onAnalytics }) {
     };
   return (
     <div className="space-y-4">
-      <Card className="pb-finance-primary overflow-hidden">
-        <div className="pb-balance px-4 py-4 sm:px-5">
+      <section className="pb-finance-primary" aria-label="Баланс и действия">
+        <div className="pb-balance">
           <p className="text-[11.5px] font-medium">Всего денег</p>
           <p className="mt-1 text-[26px] font-bold tabular-nums leading-tight">
             {formatMoney(B)}
@@ -250,7 +250,7 @@ function FinanceOverview({ initialTab: s, onAnalytics }) {
             </span>
           </div>
         </div>
-        <div className="pb-actions pb-finance-actions p-3" role="group" aria-label="Быстрые действия">
+        <div className="pb-actions pb-finance-actions" role="group" aria-label="Быстрые действия">
           <QuickFinanceAction
             icon={<Receipt className="h-4 w-4" />}
             label="Расход"
@@ -274,20 +274,19 @@ function FinanceOverview({ initialTab: s, onAnalytics }) {
             onClick={() => V()}
           />
         </div>
-      </Card>
+      </section>
       <div className="pb-actions pb-finance-tools"><PeriodSelect value={period} onChange={setPeriod} />
-        <button className="pb-action pb-action-secondary" type="button" onClick={onAnalytics}>Расширенная аналитика</button><FinanceSheetExport filter={range} /></div>
+        <button className="pb-action pb-action-secondary" type="button" onClick={onAnalytics}>Расширенная аналитика</button></div>
       <Metrics items={[
         { label: "Выручка", value: formatPreciseMoney(y.revenue), Icon: Coins },
         { label: "Расходы с себестоимостью", value: formatPreciseMoney(roundMoney(y.cogs + y.expensesTotal)), Icon: Receipt },
         { label: "Чистая прибыль", value: formatPreciseMoney(y.netProfit), Icon: ChartNoAxesCombined },
       ]} />
-      <section className="pb-finance-chart">
-        <SectionTitle>Динамика</SectionTitle>
+      <Disclosure label="Динамика">
         <FinanceChart data={timeline} series={[{ key: "income", label: "Выручка" }, { key: "profit", label: "Чистая прибыль" }]} />
-      </section>
+      </Disclosure>
       <section>
-        <SectionTitle>Движение денежных средств</SectionTitle>
+        <SectionTitle action={<FinanceSheetExport filter={range} />}>Движение денежных средств</SectionTitle>
         <dl className="pb-finance-flow">
           <div><dt>Приходы</dt><dd>{formatPreciseMoney(roundMoney(flow.income))}</dd></div>
           <div><dt>Расходы</dt><dd>{formatPreciseMoney(roundMoney(flow.outcome))}</dd></div>

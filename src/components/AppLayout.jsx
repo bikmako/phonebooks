@@ -32,7 +32,8 @@ export function AppLayout({ route, hideTitle, onNavigate, onQuickAction, childre
     {saveState === 'error' && <p className="pb-empty" role="alert">Не удалось сохранить изменения.</p>}
     {!hideTitle && <div className="pb-layout-heading" data-compact={route === 'accessories' || undefined}><PageTitle title={dashboard ? <><span className="pb-overview-wordmark">PhoneBooks</span><span className="pb-overview-label">Обзор</span></> : routeName(route)}
       eyebrow={dashboard ? 'Обзор' : undefined} description={dashboard ? 'Учёт скупки, продаж и ремонтов' : undefined}
-      action={<button className="pb-action pb-desktop-add" type="button" onClick={onQuickAction}><Plus size={17} />Новая операция</button>} /></div>}
+      action={!dashboard && !['purchase', 'accessories', 'catalog', 'finance'].includes(route) &&
+        <button className="pb-action pb-desktop-add" type="button" onClick={onQuickAction}><Plus size={17} />Новая операция</button>} /></div>}
     <div key={route}>
       {['purchase', 'accessories', 'catalog'].includes(route) && <nav className="pb-tabs pb-stock-sections" aria-label="Разделы склада">
         <button aria-current={route === 'purchase' ? 'page' : undefined} onClick={() => onNavigate('purchase')}>Смартфоны</button>
