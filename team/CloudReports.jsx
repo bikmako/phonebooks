@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ChartNoAxesCombined, Coins, Pencil, Smartphone, Wallet, Wrench } from 'lucide-react';
+import React, { useEffect, useId, useState } from 'react';
+import { ChartNoAxesCombined, ChevronDown, Coins, Pencil, Smartphone, Wallet, Wrench } from 'lucide-react';
 import { FinanceChart } from '../src/product/FinanceChart.jsx';
 import { Disclosure, Metrics, PeriodSelect, SectionTitle } from '../src/product/ui.jsx';
 import { addDays, formatShortDate, getPeriod, parseDate, toISODate, today } from '../src/utils/format.js';
@@ -8,6 +8,8 @@ import { formatMinorMoney as formatMinor } from '../src/utils/format.js';
 export { formatMinor };
 
 export function CashAccounts({ accounts, onEdit, disabled, children }) {
+  const [accountsOpen, setAccountsOpen] = useState(false);
+  const accountsId = useId();
   const visible = accounts.filter(account => Object.hasOwn(account, 'balanceMinor'));
   const active = visible.filter(account => !account.archived);
   const archived = visible.filter(account => account.archived);
@@ -25,12 +27,18 @@ export function CashAccounts({ accounts, onEdit, disabled, children }) {
       <div><dt>Общий баланс предприятия</dt><dd>{formatMinor(total)}</dd></div>
     </dl>
     {children}
-    {!!active.length && <dl className="metric-list">{rows(active)}</dl>}
-    {!active.length && <p className="pb-empty">Нет активных счетов.</p>}
-    {archived.length > 0 && <details>
-      <summary>Архив счетов</summary>
-      <dl className="metric-list">{rows(archived)}</dl>
-    </details>}
+    <button className="pb-cash-accounts-toggle" type="button" aria-expanded={accountsOpen} aria-controls={accountsId}
+      onClick={() => setAccountsOpen(open => !open)}>
+      Счета<ChevronDown size={16} aria-hidden="true" />
+    </button>
+    <div id={accountsId} className="pb-cash-accounts" data-collapsed={!accountsOpen}>
+      {active.length > 0 ? <dl className="metric-list">{rows(active)}</dl>
+        : <p className="pb-empty">Нет активных счетов.</p>}
+      {archived.length > 0 && <details>
+        <summary>Архив счетов</summary>
+        <dl className="metric-list">{rows(archived)}</dl>
+      </details>}
+    </div>
   </div>;
 }
 

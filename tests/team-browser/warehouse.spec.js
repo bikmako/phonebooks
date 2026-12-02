@@ -141,7 +141,26 @@ test('Team custom category, dynamic stock, global history, rename and IMEI scan'
   await field(page, 'Цена за единицу, ₽').fill('50');
   await field(page, 'Плановая цена продажи, ₽').fill('90');
   await button(page, 'Провести операцию').click();
-  await page.getByRole('button', { name: /Модуль S8.*Остаток 4/ }).click();
+  const module = page.getByRole('button', { name: /Модуль S8.*Остаток 4/ });
+  const category = page.getByRole('combobox', { name: 'Категории', exact: true });
+  await expect(module).toBeVisible();
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 780 });
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme);
+    await expect(category.locator('option:checked')).toHaveText('Категории');
+    await category.selectOption({ label: 'Учебные модули' });
+    await expect(module).toBeVisible();
+    await expect(button(page, 'Все товары')).toHaveAttribute('aria-pressed', 'false');
+    await category.selectOption('laptops');
+    await expect(module).toBeHidden();
+    await category.selectOption('');
+    await expect(button(page, 'Все товары')).toHaveAttribute('aria-pressed', 'true');
+    await expect(module).toBeVisible();
+  }
+  await page.setViewportSize(viewport);
+  await module.click();
   await expect(heading(page, 'Модуль S8')).toBeVisible();
   await shot(page, info, 'team-card');
   await button(page, 'К товарам').click();
