@@ -37,6 +37,8 @@ button:disabled { cursor: default; opacity: .58; }
 .metric-list dt { flex: 1 1 auto; }
 .metric-list dd { flex: 0 0 45%; margin: 0; text-align: end; font-weight: 750; }
 .metric-list dt, .metric-list dd { min-width: 0; }
+.pb-cash-total { margin: 0; }
+.pb-cash-total dd { font-size: clamp(18px, 4vw, 24px); font-weight: 800; }
 .metric-list .pb-account-row { align-items: center; }
 .pb-account-row dt { display: flex; align-items: center; gap: 4px; }
 .pb-account-row dt > span { min-width: 0; }
@@ -62,6 +64,7 @@ li div { overflow-wrap: anywhere; }
 .pb-finance-primary + .pb-connection { margin: 10px 0 12px; }
 .pb-team-analytics { margin-bottom: 12px; }
 .pb-workspace > .pb-finance-primary { margin-top: 0; }
+.pb-workspace > .pb-overview-actions { margin-top: 0; }
 .pb-stock-rows .pb-row-end strong { margin-top: 4px; }
 .pb-detail .pb-heading { margin: 12px 0 8px; }
 .pb-detail > .pb-tabs { margin-top: 15px; }
@@ -71,9 +74,6 @@ li div { overflow-wrap: anywhere; }
 .pb-command fieldset > button { margin-top: 4px; }
 .pb-operation-detail { grid-column: 2 / -1; display: flex; align-items: center; gap: 8px; }
 .pb-row small { overflow-wrap: anywhere; }
-@media (max-width: 899px) {
-  .pb-heading .pb-desktop-add { display: none; }
-}
 @media (max-width: 420px) {
   .account-nav > button { flex: 1 1 125px; text-align: center; }
   .pb-stock-rows .pb-row-end .pb-status { white-space: normal; }

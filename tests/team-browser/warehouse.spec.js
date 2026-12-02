@@ -75,6 +75,7 @@ test('Solo universal stock purchases, repairs, sales, offline reload and bulk un
   await expect(page.getByText('Продажа товара', { exact: true })).toBeVisible();
   await shot(page, info, 'solo-card');
   await button(page, 'К каталогу').click();
+  await page.getByText('Инструменты склада', { exact: true }).click();
   await button(page, 'Массовое редактирование').click();
   await page.getByRole('checkbox', { name: 'Учебный ноутбук' }).check();
   await field(page, 'Новая плановая цена, ₽').fill('950');
@@ -122,6 +123,7 @@ test('Team custom category, dynamic stock, global history, rename and IMEI scan'
   await expect(page.getByText('Операция подтверждена сервером.')).toBeVisible();
 
   await go(page, 'purchase');
+  await page.getByText('Инструменты склада', { exact: true }).click();
   await button(page, 'Категории товаров').click();
   await field(page, 'Название').fill('Учебные модули');
   await button(page, 'Добавить характеристику').click();
@@ -143,6 +145,7 @@ test('Team custom category, dynamic stock, global history, rename and IMEI scan'
   await expect(heading(page, 'Модуль S8')).toBeVisible();
   await shot(page, info, 'team-card');
   await button(page, 'К товарам').click();
+  await page.getByText('Инструменты склада', { exact: true }).click();
   await button(page, 'Массовое редактирование').click();
   await page.getByRole('checkbox', { name: 'Модуль S8' }).check();
   await field(page, 'Новая плановая цена, ₽').fill('95');

@@ -23,7 +23,9 @@ function productFixture() {
   }
   state.phones.find(phone => phone.status === 'in_stock').status = 'repair';
   for (const name of ['sales', 'accessorySales', 'accessoryBatches', 'expenses', 'transfers', 'cashOps']) {
-    state[name].forEach((operation, index) => { operation.date = current(-9 + index); });
+    state[name].forEach((operation, index) => {
+      operation.date = current(Math.min(0, Math.max(1 - date.getDate(), -2 + index)));
+    });
   }
   state.settings.businessName = 'Учебный магазин';
   return { ...fixture, localStorage: [], indexedDB: { ...fixture.indexedDB, backups: [] } };
@@ -57,6 +59,26 @@ async function capture(page, testInfo, title, dir = process.env.PHONEBOOKS_STAGE
   const suffix = testInfo.project.name === 'team-iphone-webkit' ? 'iphone' : 'desktop';
   await mkdir(dir, { recursive: true });
   await page.screenshot({ path: resolve(dir, title + '-' + suffix + '.png'), animations: 'disabled', fullPage: suffix === 'desktop' });
+}
+
+async function checkFinanceDisclosure(page) {
+  const disclosure = page.locator('details').filter({ has: page.getByText('Динамика', { exact: true }) });
+  const chart = disclosure.getByRole('img', { name: 'Выручка и Чистая прибыль за выбранный период' });
+  const period = page.getByRole('combobox', { name: 'Период', exact: true });
+  await expect(disclosure).toHaveJSProperty('open', false);
+  await expect(chart).toBeHidden();
+  await disclosure.locator('summary').first().click();
+  await expect(chart).toBeVisible();
+  const original = await chart.locator('.pb-chart-series-0').count();
+  await period.selectOption('all');
+  await expect(disclosure).toHaveJSProperty('open', true);
+  await expect(chart).toBeVisible();
+  await expect(chart.locator('.pb-chart-series-0')).not.toHaveCount(original);
+  await period.selectOption('month');
+  await expect(disclosure).toHaveJSProperty('open', true);
+  await expect(chart.locator('.pb-chart-series-0')).toHaveCount(original);
+  await disclosure.locator('summary').first().click();
+  await expect(chart).toBeHidden();
 }
 
 async function checkAnalytics(page, info, mode) {
@@ -128,11 +150,16 @@ test('Solo product navigation, device details and finance', async ({ page }, inf
   await capture(page, info, 'solo-add');
   await navigation.getByRole('button', { name: 'Финансы', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Движение денежных средств' })).toBeVisible();
-  await expect(page.getByRole('img', { name: 'Выручка и Чистая прибыль за выбранный период' })).toBeVisible();
+  await checkFinanceDisclosure(page);
   await checkLayout(page);
   await capture(page, info, 'solo-finance');
   await navigation.getByRole('button', { name: 'Скупка', exact: true }).click();
   await page.getByRole('button', { name: 'Другие товары', exact: true }).click();
+  await page.getByText('Инструменты склада', { exact: true }).click();
+  await page.getByRole('button', { name: 'Экспорт склада' }).click();
+  const exportDialog = page.getByRole('dialog', { name: 'Таблицы склада' });
+  await expect(exportDialog).toBeVisible();
+  await exportDialog.getByRole('button', { name: 'Закрыть' }).click();
   await page.getByRole('button', { name: 'Новая категория', exact: true }).click();
   await page.getByRole('textbox', { name: 'Название', exact: true }).fill('Мониторы');
   await page.getByRole('button', { name: 'Добавить характеристику' }).click();
@@ -184,6 +211,12 @@ test('Team product navigation, repair, transaction history and period cash flow'
   await expect(page.getByText('Выручка', { exact: true })).toBeVisible();
   await checkLayout(page);
   await capture(page, info, 'team-overview');
+  await page.locator('main').getByRole('button', { name: 'Оформить продажу', exact: true }).click();
+  await expect(page.getByRole('group', { name: 'Оформить продажу' })).toBeVisible();
+  await nav.getByRole('button', { name: 'Обзор', exact: true }).click();
+  await page.locator('main').getByRole('button', { name: 'Добавить товар', exact: true }).click();
+  await expect(page.getByRole('group', { name: 'Добавить товар' })).toBeVisible();
+  await page.getByRole('button', { name: 'Вернуться' }).click();
   await nav.getByRole('button', { name: 'Скупка', exact: true }).click();
   await expect(page.getByRole('button', { name: /Samsung S23/ })).toBeVisible();
   await capture(page, info, 'team-stock');
@@ -216,10 +249,12 @@ test('Team product navigation, repair, transaction history and period cash flow'
   await capture(page, info, 'team-finance');
   await checkAnalytics(page, info, 'team');
   await nav.getByRole('button', { name: 'Финансы', exact: true }).click();
-  const chart = page.getByRole('img', { name: 'Выручка и Чистая прибыль за выбранный период' });
-  await expect(chart).toBeVisible();
+  await checkFinanceDisclosure(page);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Касса и счета' })).toBeVisible();
+  const chart = page.getByRole('img', { name: 'Выручка и Чистая прибыль за выбранный период' });
+  await expect(chart).toBeHidden();
+  await page.getByText('Динамика', { exact: true }).click();
   await expect(chart).toBeVisible();
   await page.getByRole('button', { name: 'Рабочие пространства', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Приглашения сотрудников' })).toBeVisible();

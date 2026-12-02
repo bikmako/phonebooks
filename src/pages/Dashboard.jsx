@@ -32,6 +32,10 @@ export function DashboardPage({ onNavigate, onNewPurchase, onNewSale }) {
   }, [data, period]);
 
   return <>
+    <div className="pb-actions pb-overview-actions">
+      <button className="pb-action" onClick={onNewPurchase}><Plus size={17} />Оформить скупку</button>
+      <button className="pb-action pb-action-secondary" onClick={onNewSale}><TrendingUp size={17} />Оформить продажу</button>
+    </div>
     <PeriodSelect value={period} onChange={setPeriod} />
     <Metrics items={[
       { label: 'Выручка', value: formatPreciseMoney(stats.revenue), detail: change(stats.revenue, before?.revenue), Icon: Coins },
@@ -55,9 +59,5 @@ export function DashboardPage({ onNavigate, onNewPurchase, onNewSale }) {
         </li>;
       })}</ul> : <p className="pb-empty">За этот период ещё нет операций.</p>}
     </section>
-    <div className="pb-actions pb-overview-actions">
-      <button className="pb-action" onClick={onNewPurchase}><Plus size={17} />Оформить скупку</button>
-      <button className="pb-action pb-action-secondary" onClick={onNewSale}><TrendingUp size={17} />Оформить продажу</button>
-    </div>
   </>;
 }
