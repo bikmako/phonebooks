@@ -42,7 +42,7 @@ export function SpreadsheetExportDialog({ filter, onClose }) {
 export function FinanceSheetExport({ filter }) {
   const [open, setOpen] = React.useState(false);
   if (isDemo) return null;
-  return <><button className="pb-action pb-action-secondary" onClick={() => setOpen(true)}>Экспорт финансов</button>
+  return <><button className="pb-text-button" onClick={() => setOpen(true)}>Экспорт финансов</button>
     {open && <SpreadsheetExportDialog filter={{ kind: 'finance', ...filter }} onClose={() => setOpen(false)} />}
   </>;
 }

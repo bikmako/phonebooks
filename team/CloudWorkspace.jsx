@@ -400,24 +400,31 @@ export function CloudWorkspace({ workspace, actor, api, onAccessChanged, route, 
     setTradeOpen(mode);
     window.scrollTo(0, 0);
   }
+  const financeActions = availableActions.length > 0 && <div className="pb-actions pb-finance-actions" role="group" aria-label="Быстрые действия">
+    {availableActions.map(kind => <button key={kind} className="secondary" onClick={() => start(kind)}
+      disabled={!available || !!pending || sending || (kind === 'transfer' && activeAccounts.length < 2)}>
+      {contextTitle[kind]}</button>)}
+  </div>;
   return <section className="pb-workspace" aria-label="Рабочие данные">
     {![ 'team', 'settings' ].includes(route) && !stockDetail && !editing && <PageTitle
       title={type ? contextTitle[type] : route === 'dashboard'
         ? <><span className="pb-overview-wordmark">PhoneBooks</span><span className="pb-overview-label">Обзор</span></>
         : routeName(route)}
       eyebrow={route === 'dashboard' ? 'Обзор' : undefined} description={route === 'dashboard' ? workspace.name : undefined}
-      action={route === 'dashboard' && onAdd && <button className="pb-desktop-add" type="button" onClick={onAdd}><Plus size={17} />Добавить товар</button>}
     />}
+    {data && route === 'dashboard' && (onAdd || allowed.includes('sale')) &&
+      <div className="pb-actions pb-overview-actions">
+        {onAdd && <button type="button" className="pb-action" onClick={onAdd}
+          disabled={!available || !!pending || sending}><Plus size={17} />Добавить товар</button>}
+        {allowed.includes('sale') && <button type="button" className="pb-action pb-action-secondary" onClick={() => start('sale')}
+          disabled={!available || !!pending || sending}><Plus size={17} />Оформить продажу</button>}
+      </div>}
     {data && !analyticsOpen && !type && route === 'finance' && (mayReadCash || availableActions.length > 0) &&
-      <section className="pb-finance-primary pb-panel" aria-label="Баланс и действия">
-        {mayReadCash && <CashAccounts accounts={data.accounts} disabled={!available || !!pending || sending}
-          onEdit={allowed.includes('rename_account') ? account => start('rename_account', account) : undefined} />}
-        {availableActions.length > 0 && <div className="pb-actions pb-finance-actions" role="group" aria-label="Быстрые действия">
-          {availableActions.map(kind =>
-            <button key={kind} className="secondary" onClick={() => start(kind)}
-              disabled={!available || !!pending || sending || (kind === 'transfer' && activeAccounts.length < 2)}>
-              <Plus size={17} />{contextTitle[kind]}</button>)}
-        </div>}
+      <section className="pb-finance-primary" aria-label="Баланс и действия">
+        {mayReadCash ? <CashAccounts accounts={data.accounts} disabled={!available || !!pending || sending}
+          onEdit={allowed.includes('rename_account') ? account => start('rename_account', account) : undefined}>
+          {financeActions}
+        </CashAccounts> : financeActions}
       </section>}
     {(!available || !stockDetail || !tradeOpen) &&
       <div className="pb-connection" aria-live="polite"><Status tone={available ? 'good' : 'warn'}>{connectionStatus}</Status></div>}

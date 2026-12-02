@@ -111,13 +111,19 @@ export function Metrics({ items }) {
     {items.map(({ label, value, detail, Icon, onClick }) => {
       const Element = onClick ? 'button' : 'div';
       return <Element className="pb-metric" key={label} {...(onClick ? { type: 'button', onClick } : {})}>
-        {Icon && <Icon size={20} strokeWidth={1.7} aria-hidden="true" />}
-        <span>{label}</span>
+        <span>{Icon && <Icon size={15} strokeWidth={1.7} aria-hidden="true" />}{label}</span>
         <strong>{value}</strong>
         {detail}
       </Element>;
     })}
   </div>;
+}
+
+export function Disclosure({ label, children }) {
+  return <details className="pb-disclosure">
+    <summary>{label}<ChevronDown size={16} aria-hidden="true" /></summary>
+    <div className="pb-disclosure-content">{children}</div>
+  </details>;
 }
 
 export function SectionTitle({ children, action }) {

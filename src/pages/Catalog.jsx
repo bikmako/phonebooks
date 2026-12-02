@@ -10,7 +10,7 @@ import { TradePanel, tradeLabels } from '../product/TradePanel.jsx';
 import { SoloSpreadsheet } from '../product/SoloSpreadsheet.jsx';
 import { isDemo } from '../demo/mode.js';
 import { Modal } from '../components/ui.jsx';
-import { PageTitle, SectionTitle, Status } from '../product/ui.jsx';
+import { Disclosure, PageTitle, SectionTitle, Status } from '../product/ui.jsx';
 import { AttributeFields, CategoryFields, priceInput, readAttributes, readCategory, warehouseMoney } from '../product/WarehouseFields.jsx';
 import { readInventoryCatalog } from '../storage/inventoryStore.js';
 import { getAccountBalance } from '../utils/calculations.js';
@@ -236,13 +236,18 @@ export function CatalogPage({ initialProduct }) {
           <option value="name">По названию</option><option value="quantity">По остатку</option>
         </select>
       </div>
-      <div className="pb-actions pb-warehouse-actions pb-stock-actions" role="group" aria-label="Действия склада">
+      <div className="pb-actions pb-stock-actions pb-stock-commands" role="group" aria-label="Действия склада">
         <button className="pb-action" onClick={() => open('product')}><Plus size={16} />Добавить товар</button>
-        <button className="pb-action pb-action-secondary" onClick={() => open('category')}>Новая категория</button>
-        {saved.categories.some(item => item.id === filter) && <button className="pb-action pb-action-secondary"
-          onClick={() => open('category', null, filter)}>Изменить категорию</button>}
-        {catalog.products.some(item => item.status !== 'archived') && <button className="pb-action pb-action-secondary" onClick={() => open('bulk')}>Массовое редактирование</button>}
-        </div>
+        <Disclosure label="Инструменты склада">
+          <div className="pb-stock-command-list">
+            <button className="pb-action pb-action-secondary" onClick={() => open('category')}>Новая категория</button>
+            {saved.categories.some(item => item.id === filter) && <button className="pb-action pb-action-secondary"
+              onClick={() => open('category', null, filter)}>Изменить категорию</button>}
+            {catalog.products.some(item => item.status !== 'archived') && <button className="pb-action pb-action-secondary" onClick={() => open('bulk')}>Массовое редактирование</button>}
+            {!isDemo && <button className="pb-action pb-action-secondary" onClick={() => setShowSheets(true)}>Экспорт склада</button>}
+          </div>
+        </Disclosure>
+      </div>
       {visible.length ? <ul className="pb-list">{visible.map(item => <li key={item.id} className="pb-trade-stock-row">
         <button className="pb-row" type="button" onClick={() => open('detail', item)}>
           <span className="pb-row-icon"><Package size={18} /></span>

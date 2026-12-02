@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowLeft, ArrowRight, ChevronRight, Package, Plus, Search, Smartphone, Wrench } from 'lucide-react';
-import { PageTitle, SectionTitle, Status } from '../src/product/ui.jsx';
+import { Disclosure, PageTitle, SectionTitle, Status } from '../src/product/ui.jsx';
 import { PHONE_CONDITIONS } from '../src/utils/constants.js';
 import { formatDate } from '../src/utils/format.js';
 import { formatMinor } from './CloudReports.jsx';
@@ -55,11 +55,16 @@ export function TeamStock({ products, categories, repairs, onOpen, onCreate, onC
         <option value="name">По названию</option><option value="quantity">По остатку</option>
       </select>
     </div>
-    {(onCreate || onCategories || onBulk || onExport) && <div className="pb-actions pb-stock-actions pb-warehouse-actions" role="group" aria-label={repairs ? 'Экспорт ремонта' : 'Действия склада'}>
-      {onCreate && <button onClick={onCreate}><Plus size={17} />Добавить товар</button>}
-      {onCategories && <button className="secondary" onClick={onCategories}>Категории товаров</button>}
-      {onBulk && <button className="secondary" onClick={onBulk}>Массовое редактирование</button>}
-      {onExport && <button className="secondary" onClick={() => onExport({ kind: 'stock', category, query, status: repairs ? 'repair' : status })}>Экспорт склада</button>}
+    {(onCreate || onCategories || onBulk || onExport) && <div className="pb-actions pb-stock-actions pb-stock-commands" role="group" aria-label={repairs ? 'Экспорт ремонта' : 'Действия склада'}>
+      {onCreate && <button className="pb-action" onClick={onCreate}><Plus size={17} />Добавить товар</button>}
+      {repairs && onExport && <button className="secondary" onClick={() => onExport({ kind: 'stock', category, query, status: 'repair' })}>Экспорт склада</button>}
+      {!repairs && (onCategories || onBulk || onExport) && <Disclosure label="Инструменты склада">
+        <div className="pb-stock-command-list">
+          {onCategories && <button className="secondary" onClick={onCategories}>Категории товаров</button>}
+          {onBulk && <button className="secondary" onClick={onBulk}>Массовое редактирование</button>}
+          {onExport && <button className="secondary" onClick={() => onExport({ kind: 'stock', category, query, status })}>Экспорт склада</button>}
+        </div>
+      </Disclosure>}
     </div>}
     {matches.length ? <ul className="pb-list pb-stock-rows">{matches.slice(0, limit).map(product => {
       const Icon = productIcon(product);
