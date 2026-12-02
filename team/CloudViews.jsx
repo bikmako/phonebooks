@@ -42,9 +42,9 @@ export function TeamStock({ products, categories, repairs, onOpen, onCreate, onC
       <label className="pb-search"><Search size={17} aria-hidden="true" /><input type="search" aria-label="Поиск товаров"
         placeholder="Название, IMEI или характеристика" value={query} onChange={event => { setQuery(event.target.value); setLimit(30); }} /></label>
       {!repairs && categories.some(item => !['smartphones', 'accessories'].includes(item.id)) &&
-        <select aria-label="Другие категории" value={['smartphones', 'accessories'].includes(category) ? '' : category}
+        <select aria-label="Категории" value={['smartphones', 'accessories'].includes(category) ? '' : category}
           onChange={event => { setCategory(event.target.value); setLimit(30); }}>
-          <option value="">Другие категории</option>
+          <option value="">Категории</option>
           {categories.filter(item => !['smartphones', 'accessories'].includes(item.id)).map(item =>
             <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>}

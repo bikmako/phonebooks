@@ -156,16 +156,26 @@ test('financial accounts and a transfer synchronize across employees with separa
     await expect(staff).toHaveURL(/#\/dashboard$/);
     await go(staff, 'finance');
     await go(page, 'finance');
+    await staff.setViewportSize({ width: 1280, height: 900 });
     await page.setViewportSize({ width: 320, height: 664 });
     const panel = workData(page);
+    const accounts = panel.getByRole('button', { name: 'Счета', exact: true });
     const create = panel.getByRole('button', { name: 'Новый счёт' });
     const transfer = panel.getByRole('button', { name: 'Перевод между счетами' });
     const balance = (tab, name) => workData(tab).locator('.metric-list > div')
       .filter({ has: tab.getByText(name, { exact: true }) }).locator('dd');
+    await expect(accounts).toHaveAttribute('aria-expanded', 'false');
+    await expect(balance(page, 'Касса')).toBeHidden();
+    await expect(balance(page, 'Общий баланс предприятия')).toBeVisible();
+    await expect(create).toBeVisible();
+    await expect(balance(staff, 'Касса')).toBeVisible();
+    await expect(workData(staff).getByRole('button', { name: 'Счета', exact: true })).toBeHidden();
     await expect(transfer).toBeDisabled();
     await create.click();
     await panel.getByLabel('Название счёта').fill('Банковский счёт');
     await panel.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await accounts.click();
+    await expect(balance(page, 'Банковский счёт')).toBeVisible();
     await expect(balance(page, 'Банковский счёт')).toHaveText('0 ₽');
     await expect(balance(staff, 'Банковский счёт')).toHaveText('0 ₽');
     await expect(workData(staff).getByRole('button', { name: 'Новый счёт' })).toHaveCount(0);
@@ -189,6 +199,7 @@ test('financial accounts and a transfer synchronize across employees with separa
     await workData(staff).getByRole('button', { name: /Касса → Банковский счёт/ }).click();
     await expect(workData(staff).getByText('Резерв на закупки', { exact:true })).toBeVisible();
 
+    await accounts.click();
     await panel.getByRole('button', { name: 'Изменить счёт «Банковский счёт»' }).click();
     await expect(panel.getByRole('button', { name: 'В архив', exact:true })).toBeDisabled();
     await panel.getByLabel('Название счёта').fill('Расчётный счёт');
@@ -200,16 +211,25 @@ test('financial accounts and a transfer synchronize across employees with separa
     await panel.getByLabel('Сумма, ₽').fill('40');
     await panel.getByRole('button', { name: 'Перевести', exact:true }).click();
     await expect(balance(page, 'Расчётный счёт')).toHaveText('0 ₽');
+    await accounts.click();
     await panel.getByRole('button', { name: 'Изменить счёт «Расчётный счёт»' }).click();
     await panel.getByRole('button', { name: 'В архив', exact:true }).click();
     await expect(transfer).toBeDisabled();
+    await expect(panel.getByText('Архив счетов', { exact:true })).toBeHidden();
+    await accounts.click();
     await panel.getByText('Архив счетов', { exact:true }).click();
+    await expect(balance(page, 'Расчётный счёт')).toBeVisible();
     await expect(balance(page, 'Расчётный счёт')).toHaveText('0 ₽');
     await expect(balance(page, 'Общий баланс предприятия')).toHaveText('100 ₽');
     for (const colorScheme of ['light','dark']) {
       await page.emulateMedia({ colorScheme });
       await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme);
+      await accounts.click();
+      await expect(accounts).toHaveAttribute('aria-expanded', 'false');
+      await expect(balance(page, 'Расчётный счёт')).toBeHidden();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+      await accounts.click();
+      await expect(balance(page, 'Расчётный счёт')).toBeVisible();
     }
   } finally {
     await staffContext.close();
